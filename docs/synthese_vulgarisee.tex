@@ -1,0 +1,436 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,calc,fit,backgrounds}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.16}
+\usepgfplotslibrary{fillbetween,groupplots}
+\usepackage{booktabs}
+\usepackage{textcomp}
+\newcommand{\euro}{\texteuro}
+\newcommand{\og}{\guillemotleft\,}
+\newcommand{\fg}{\,\guillemotright}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage[most]{tcolorbox}
+\usepackage{hyperref}
+\usepackage{titlesec}
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\sloppy
+
+\definecolor{bleu}{HTML}{2A6FDB}
+\definecolor{rouge}{HTML}{E4572E}
+\definecolor{vert}{HTML}{29A36A}
+\definecolor{violet}{HTML}{8E44AD}
+\definecolor{orange}{HTML}{F2A541}
+\definecolor{gris}{HTML}{6B7280}
+\hypersetup{colorlinks=true,linkcolor=bleu,urlcolor=bleu}
+
+\titleformat{\section}{\Large\bfseries\color{bleu}}{\thesection.}{0.5em}{}
+\titleformat{\subsection}{\large\bfseries}{\thesubsection}{0.5em}{}
+
+\newtcolorbox{idee}[1][]{colback=bleu!5,colframe=bleu,fonttitle=\bfseries,title={#1},arc=2mm,boxrule=0.6pt,left=6pt,right=6pt}
+\newtcolorbox{lecon}{colback=vert!7,colframe=vert,fonttitle=\bfseries,title={\`A retenir},arc=2mm,boxrule=0.6pt,left=6pt,right=6pt}
+\newtcolorbox{attention}{colback=rouge!6,colframe=rouge,fonttitle=\bfseries,title={Le probl\`eme},arc=2mm,boxrule=0.6pt,left=6pt,right=6pt}
+
+\begin{document}
+
+%======================================================================
+\begin{center}
+{\color{gris}\small ESILV \textperiodcentered{} Master 1 Ing\'enierie financi\`ere \textperiodcentered{} Projet PI\textsuperscript{2} n\textsuperscript{o}\,185}\\[6pt]
+{\LARGE\bfseries Plateforme CRR : ce qu'on fait, expliqu\'e simplement}\\[6pt]
+{\large Prix d'une option, couverture, et comment on l'am\'eliore}\\[4pt]
+{\color{gris}\small Dorian PAYET \textperiodcentered{} William GUERRIN GARNIER \textperiodcentered{} Novembre 2026}
+\end{center}
+
+\vspace{4pt}
+\begin{idee}[Le projet en une phrase]
+On calcule le prix d'une option avec un arbre de sc\'enarios, on montre qu'avec cet argent on peut se prot\'eger
+parfaitement dans le monde id\'eal du mod\`ele, puis on mesure ce que cette protection perd dans un monde r\'ealiste
+et on l'am\'eliore, avec une optimisation plus efficace que le PSO et avec un r\'eseau de neurones, en v\'erifiant
+que \c{c}a tient dans un autre march\'e.
+\end{idee}
+
+%----------------------------------------------------------------------
+\section*{Le projet en un sch\'ema}
+
+\begin{center}
+\begin{tikzpicture}[
+  box/.style={draw,rounded corners=3pt,align=center,minimum height=1.25cm,text width=3.05cm,font=\small,line width=0.6pt},
+  arr/.style={-{Stealth[length=2.5mm]},line width=0.8pt,gris},
+  node distance=0.45cm]
+\node[box,fill=bleu!10,draw=bleu] (a) {\textbf{1. Le contrat}\\call : droit d'acheter \`a 95\,\euro};
+\node[box,fill=bleu!10,draw=bleu,right=of a] (b) {\textbf{2. Le prix}\\arbre de sc\'enarios\\$\Rightarrow$ 16,47\,\euro};
+\node[box,fill=bleu!10,draw=bleu,right=of b] (c) {\textbf{3. La couverture}\\se prot\'eger avec\\actions + banque};
+\node[box,fill=bleu!10,draw=bleu,right=of c] (d) {\textbf{4. Convergence}\\arbre fin $\to$\\Black-Scholes};
+\node[box,fill=rouge!10,draw=rouge,below=1.1cm of d] (e) {\textbf{5. Monde r\'eel}\\vol qui bouge, frais\\$\Rightarrow$ pertes};
+\node[box,fill=orange!15,draw=orange,left=of e] (f) {\textbf{6. Deux boutons}\\grille, PSO,\\\textbf{bay\'esien}};
+\node[box,fill=violet!12,draw=violet,left=of f] (g) {\textbf{7. Deep hedging}\\un r\'eseau apprend\\la couverture};
+\node[box,fill=vert!12,draw=vert,left=of g] (h) {\textbf{8. GJR-GARCH}\\vraie volatilit\'e\\+ crash-test};
+\draw[arr] (a)--(b); \draw[arr] (b)--(c); \draw[arr] (c)--(d); \draw[arr] (d)--(e);
+\draw[arr] (e)--(f); \draw[arr] (f)--(g); \draw[arr] (g)--(h);
+\node[font=\footnotesize\itshape,gris,above=2pt of b.north east,xshift=0.3cm] {parties 1 \`a 5 du sujet : le monde id\'eal};
+\node[font=\footnotesize\itshape,gris,below=2pt of f.south east,xshift=0.3cm] {partie 7 et notre contribution : le monde r\'eel};
+\end{tikzpicture}
+\end{center}
+
+%======================================================================
+\section{Le produit : un \og bon d'achat \fg{} sur une action}
+
+Un client te dit : \emph{\og Je veux avoir le droit d'acheter cette action \`a 95\,\euro{} dans un an, quoi qu'il arrive. \fg}
+Aujourd'hui, l'action vaut 100\,\euro. Tu viens de vendre un \textbf{call}. Le client te paie ce droit tout de suite :
+c'est la \textbf{prime}.
+
+\begin{minipage}{0.52\textwidth}
+\begin{itemize}
+  \item L'action finit \`a \textbf{150\,\euro} : il l'ach\`ete 95\,\euro{} chez toi, tu lui dois la diff\'erence, \textbf{55\,\euro}.
+  \item L'action finit \`a \textbf{80\,\euro} : il ne fait rien, tu ne lui dois \textbf{rien}.
+\end{itemize}
+Deux questions guident tout le projet :
+\begin{enumerate}
+  \item \textbf{Combien le faire payer ?}
+  \item \textbf{Comment ne pas perdre d'argent} si l'action s'envole ?
+\end{enumerate}
+\end{minipage}\hfill
+\begin{minipage}{0.44\textwidth}
+\begin{tikzpicture}
+\begin{axis}[width=\linewidth,height=4.6cm,xlabel={cours de l'action dans 1 an (\euro)},ylabel={ce que tu dois (\euro)},
+  xmin=60,xmax=150,ymin=-3,ymax=58,grid=major,grid style={gray!20},tick label style={font=\scriptsize},label style={font=\scriptsize}]
+\addplot[rouge,line width=1.4pt,domain=60:150,samples=200] {max(x-95,0)};
+\draw[dashed,gris] (axis cs:95,-3)--(axis cs:95,58);
+\node[font=\scriptsize,gris,anchor=west] at (axis cs:96,48) {K = 95\,\euro};
+\node[font=\scriptsize,anchor=north west,align=left] at (axis cs:62,30) {sous 95\,\euro :\\tu ne dois rien};
+\end{axis}
+\end{tikzpicture}
+\end{minipage}
+
+%======================================================================
+\section{Le prix : imaginer tous les futurs possibles}
+
+Personne ne conna\^it le futur. Le mod\`ele \textbf{CRR} (Cox, Ross et Rubinstein) simplifie \`a l'extr\^eme : \`a chaque
+\'etape, l'action ne peut que \textbf{monter de 25\,\%} ou \textbf{baisser de 20\,\%}. Sur deux \'etapes (deux semestres),
+on obtient un petit arbre de sc\'enarios.
+
+\begin{center}
+\begin{tikzpicture}[
+  n/.style={draw,rounded corners=3pt,align=center,font=\small,fill=white,minimum width=2.5cm,line width=0.6pt},
+  e/.style={gris,line width=0.7pt}]
+\node[n,draw=bleu] (s0) at (0,0) {\textbf{Aujourd'hui}\\action 100\,\euro\\call \textbf{16,47\,\euro}};
+\node[n,draw=bleu] (u)  at (4.6,1.7) {action 125\,\euro\\call 31,86\,\euro};
+\node[n,draw=bleu] (d)  at (4.6,-1.7) {action 80\,\euro\\call 2,40\,\euro};
+\node[n,draw=vert] (uu) at (9.4,3.1) {action 156,25\,\euro\\tu dois \textbf{61,25\,\euro}};
+\node[n,draw=vert] (ud) at (9.4,0) {action 100\,\euro\\tu dois \textbf{5\,\euro}};
+\node[n,draw=vert] (dd) at (9.4,-3.1) {action 64\,\euro\\tu dois \textbf{0\,\euro}};
+\draw[e] (s0)--node[above,sloped,font=\scriptsize]{hausse} (u); \draw[e] (s0)--node[below,sloped,font=\scriptsize]{baisse} (d);
+\draw[e] (u)--(uu); \draw[e] (u)--(ud); \draw[e] (d)--(ud); \draw[e] (d)--(dd);
+\node[font=\footnotesize,gris] at (0,-3.6) {t = 0};
+\node[font=\footnotesize,gris] at (4.6,-3.6) {6 mois};
+\node[font=\footnotesize,gris] at (9.4,-4.2) {1 an};
+\draw[-{Stealth},line width=1.2pt,rouge] (11.6,2.6) to[bend left=12] node[right,font=\footnotesize,align=left,text width=2.6cm]
+  {\textbf{on calcule \`a l'envers}, de la fin vers aujourd'hui} (11.6,-2.6);
+\end{tikzpicture}
+\end{center}
+
+\textbf{Comment on obtient 16,47\,\euro{} :}
+\begin{enumerate}
+  \item \`A la fin, on sait exactement ce qu'on doit dans chaque sc\'enario (61,25\,\euro, 5\,\euro{} ou 0\,\euro).
+  \item On \textbf{remonte l'arbre} : \`a chaque embranchement, on fait une moyenne pond\'er\'ee des deux suites
+        possibles, puis on retire un peu, car l'argent plac\'e \`a la banque rapporte des int\'er\^ets entre-temps.
+  \item Arriv\'e au d\'ebut, on obtient le prix juste. Le code fait la m\^eme chose avec 2, 50 ou 5\,000 \'etapes.
+\end{enumerate}
+
+\begin{idee}[Et la volatilit\'e dans tout \c{c}a ?]
+Elle dit seulement \textbf{\`a quel point l'action peut bouger} \`a chaque \'etape. Une action tr\`es agit\'ee cr\'ee des
+sc\'enarios extr\^emes, donc un risque plus grand, donc une option plus ch\`ere. Les \og poids \fg{} de la moyenne ne sont pas
+les vraies chances de hausse : ce sont les poids qui emp\^echent de gagner de l'argent sans risque.
+\end{idee}
+
+%======================================================================
+\section{La couverture : le c\oe ur du projet}
+
+Tu as encaiss\'e 16,47\,\euro. Si l'action monte fort, tu devras payer gros. L'id\'ee g\'eniale de CRR :
+\textbf{avec ces 16,47\,\euro, tu peux te fabriquer un portefeuille qui paiera exactement ce que tu dois, quel que soit le sc\'enario.}
+
+\begin{center}
+\begin{tikzpicture}[
+  n/.style={draw,rounded corners=3pt,align=left,font=\small,fill=white,text width=3.9cm,line width=0.6pt},
+  e/.style={gris,line width=0.7pt,-{Stealth[length=2mm]}}]
+\node[n,draw=bleu] (s0) at (0,0) {\textbf{D\'epart} (action 100\,\euro)\\
+  $\bullet$ tu re\c{c}ois 16,47\,\euro\\$\bullet$ tu ach\`etes \textbf{0,65 action}\\$\bullet$ tu \textbf{empruntes} 49,01\,\euro};
+\node[n,draw=vert] (u) at (6.3,1.65) {\textbf{Apr\`es une hausse} (125\,\euro)\\
+  $\bullet$ risque plus grand $\Rightarrow$ tu \textbf{rach\`etes}\\\phantom{$\bullet$ }0,35 action (emprunt)\\$\bullet$ tu d\'etiens \textbf{1 action}};
+\node[n,draw=rouge] (d) at (6.3,-1.65) {\textbf{Apr\`es une baisse} (80\,\euro)\\
+  $\bullet$ risque plus petit $\Rightarrow$ tu \textbf{revends}\\\phantom{$\bullet$ }0,52 action\\$\bullet$ tu rembourses 41,27\,\euro};
+\node[n,draw=gris,text width=3.4cm] (f) at (12,0) {\textbf{\`A l'\'ech\'eance}\\dans les 4 sc\'enarios :\\ce que tu poss\`edes\\$=$ ce que tu dois\\\textbf{\'ecart = 0,00\,\euro}};
+\draw[e] (s0)--(u); \draw[e] (s0)--(d); \draw[e] (u)--(f); \draw[e] (d)--(f);
+\end{tikzpicture}
+\end{center}
+
+\begin{itemize}
+  \item Le nombre d'actions \`a d\'etenir s'appelle le \textbf{delta} (0,65 au d\'epart).
+  \item \textbf{Autofinanc\'e} veut dire que tu ne remets jamais d'argent de ta poche : tu \'echanges seulement des actions
+        contre du cash, et tu empruntes ou rembourses \`a la banque.
+\end{itemize}
+
+\begin{lecon}
+Le prix de l'option, c'est \textbf{ce que co\^ute la fabrication de la protection}. Le vendeur ne parie pas sur la hausse
+ou la baisse : il se couvre. C'est exactement ce que font les banques sur leurs desks d'options.
+\end{lecon}
+
+%======================================================================
+\section{La convergence vers Black-Scholes}
+
+Deux \'etapes, c'est grossier. Avec 50, 500 ou 5\,000 \'etapes plus petites, l'arbre devient de plus en plus fin et ressemble
+au monde r\'eel, o\`u le cours bouge en continu. Le prix et le delta se stabilisent alors sur ceux de \textbf{Black-Scholes},
+la formule c\'el\`ebre en temps continu. \textbf{CRR, c'est la version \og escalier \fg{} de Black-Scholes : plus les marches
+sont petites, plus l'escalier ressemble \`a une pente.}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{groupplot}[group style={group size=2 by 1,horizontal sep=1.6cm},width=0.47\textwidth,height=5cm,
+  xlabel={nombre d'\'etapes N},grid=major,grid style={gray!20},tick label style={font=\scriptsize},label style={font=\scriptsize},
+  title style={font=\small\bfseries},legend style={font=\scriptsize,draw=none,fill=white,fill opacity=0.9,text opacity=1,at={(0.97,0.97)},anchor=north east}]
+\nextgroupplot[title={Prix du call (BS = 16,83\,\euro)},ylabel={\euro},ymin=16.4,ymax=17.8]
+\addplot[bleu,line width=0.7pt] coordinates {(2,16.4728) (3,17.6736) (4,16.8344) (5,17.2704) (6,16.9229) (7,17.0981) (8,16.9514) (9,17.0027) (10,16.9601) (11,16.9422) (12,16.9608) (13,16.9004) (14,16.9579) (15,16.8699) (16,16.9534) (17,16.8465) (18,16.9483) (19,16.8281) (20,16.9428) (21,16.8132) (22,16.9374) (23,16.8009) (24,16.9321) (25,16.7906) (26,16.9270) (27,16.7818) (28,16.9221) (29,16.7743) (30,16.9174) (31,16.7677) (32,16.9129) (33,16.7619) (34,16.9086) (35,16.7568) (36,16.9045) (37,16.7522) (38,16.9006) (39,16.7569) (40,16.8969) (41,16.7670) (42,16.8934) (43,16.7759) (44,16.8900) (45,16.7837) (46,16.8868) (47,16.7906) (48,16.8837) (49,16.7968) (50,16.8808) (51,16.8023) (52,16.8780) (53,16.8071) (54,16.8752) (55,16.8115) (56,16.8726) (57,16.8154) (58,16.8701) (59,16.8189) (60,16.8677) (64,16.8631) (68,16.8589) (72,16.8549) (76,16.8512) (80,16.8477) (84,16.8444) (88,16.8413) (92,16.8384) (96,16.8356) (100,16.8329) (104,16.8304) (108,16.8280) (112,16.8258) (116,16.8236) (120,16.8215) (124,16.8195) (128,16.8176) (132,16.8157) (136,16.8139) (140,16.8122) (144,16.8106) (148,16.8090) (152,16.8081) (156,16.8104) (160,16.8125) (164,16.8145) (168,16.8164) (172,16.8180) (176,16.8196) (180,16.8210) (184,16.8223) (188,16.8236) (192,16.8247) (196,16.8257) (200,16.8267) (204,16.8276) (208,16.8284) (212,16.8291) (216,16.8298) (220,16.8305) (224,16.8310) (228,16.8316) (232,16.8320) (236,16.8325) (240,16.8329) (244,16.8333) (248,16.8336) (252,16.8339) (256,16.8342) (260,16.8344) (264,16.8346) (268,16.8348) (272,16.8349) (276,16.8351) (280,16.8352) (284,16.8353) (288,16.8354) (292,16.8354) (296,16.8355) (300,16.8355)};
+\addplot[rouge,dashed,line width=1pt,domain=2:300] {16.8269};
+\legend{prix CRR,Black-Scholes}
+\nextgroupplot[title={Delta initial (BS = 0,672)},ymin=0.645,ymax=0.69,legend style={at={(0.97,0.03)},anchor=south east}]
+\addplot[vert,line width=0.7pt] coordinates {(2,0.65481) (3,0.66976) (4,0.66332) (5,0.67103) (6,0.66635) (7,0.67146) (8,0.66789) (9,0.67166) (10,0.66881) (11,0.67178) (12,0.66942) (13,0.67186) (14,0.66986) (15,0.67192) (16,0.67019) (17,0.67196) (18,0.67044) (19,0.67199) (20,0.67064) (21,0.67202) (22,0.67081) (23,0.67204) (24,0.67094) (25,0.67206) (26,0.67106) (27,0.67207) (28,0.67116) (29,0.67208) (30,0.67124) (31,0.67210) (32,0.67131) (33,0.67211) (34,0.67138) (35,0.67211) (36,0.67144) (37,0.67212) (38,0.67149) (39,0.67209) (40,0.67153) (41,0.67204) (42,0.67157) (43,0.67201) (44,0.67161) (45,0.67197) (46,0.67165) (47,0.67195) (48,0.67168) (49,0.67193) (50,0.67170) (51,0.67191) (52,0.67173) (53,0.67190) (54,0.67175) (55,0.67189) (56,0.67178) (57,0.67188) (58,0.67180) (59,0.67187) (60,0.67182) (64,0.67185) (68,0.67188) (72,0.67191) (76,0.67193) (80,0.67195) (84,0.67197) (88,0.67199) (92,0.67200) (96,0.67202) (100,0.67203) (104,0.67204) (108,0.67206) (112,0.67207) (116,0.67207) (120,0.67208) (124,0.67209) (128,0.67210) (132,0.67211) (136,0.67211) (140,0.67212) (144,0.67212) (148,0.67213) (152,0.67213) (156,0.67212) (160,0.67211) (164,0.67210) (168,0.67210) (172,0.67209) (176,0.67208) (180,0.67208) (184,0.67207) (188,0.67207) (192,0.67207) (196,0.67206) (200,0.67206) (204,0.67206) (208,0.67206) (212,0.67205) (216,0.67205) (220,0.67205) (224,0.67205) (228,0.67205) (232,0.67205) (236,0.67205) (240,0.67205) (244,0.67205) (248,0.67205) (252,0.67205) (256,0.67205) (260,0.67205) (264,0.67205) (268,0.67205) (272,0.67205) (276,0.67205) (280,0.67205) (284,0.67205) (288,0.67205) (292,0.67206) (296,0.67206) (300,0.67206)};
+\addplot[rouge,dashed,line width=1pt,domain=2:300] {0.67214};
+\legend{delta CRR,Black-Scholes}
+\end{groupplot}
+\end{tikzpicture}
+\end{center}
+Les oscillations viennent du fait que les sc\'enarios finaux tombent tant\^ot juste au-dessus, tant\^ot juste en dessous de 95\,\euro.
+L'\'ecart diminue \`a peu pr\`es comme 1/N : \`a N = 1\,000, il ne reste que 0,003\,\euro.
+
+%======================================================================
+\section{Le probl\`eme : le monde r\'eel ne joue pas le jeu}
+
+\begin{attention}
+La couverture parfaite repose sur trois hypoth\`eses fausses en pratique.
+\end{attention}
+
+\begin{center}
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{>{\raggedright}p{5.2cm}>{\raggedright\arraybackslash}p{8.8cm}}
+\toprule
+\textbf{Ce que suppose CRR} & \textbf{Ce qui se passe en vrai} \\
+\midrule
+La volatilit\'e ne change jamais & Il y a des p\'eriodes calmes et des p\'eriodes de panique ; quand l'action chute, l'agitation explose \\
+Acheter et vendre est gratuit & Chaque transaction co\^ute des frais (on a pris 0,5\,\%) \\
+On r\'eajuste en permanence & On r\'eajuste par exemple une fois par semaine \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+On a donc simul\'e des milliers de \textbf{futurs r\'ealistes} (mod\`ele de Heston : la volatilit\'e bouge toute seule et monte
+quand l'action baisse), avec frais. Dans chaque futur, on applique la couverture CRR et on regarde ce qui reste \`a la fin.
+Ce n'est plus z\'ero : parfois on gagne un peu, parfois on perd beaucoup.
+
+\begin{minipage}{0.5\textwidth}
+On mesure la gravit\'e du probl\`eme avec la \textbf{CVaR 95\,\%} : la \textbf{perte moyenne dans les 5\,\% pires sc\'enarios}.
+Ce n'est pas la perte \og normale \fg, c'est ce qu'on perd quand \c{c}a tourne vraiment mal, typiquement un krach.
+
+Pour la couverture CRR classique : \textbf{8,81\,\euro}. C'est \textbf{ce chiffre qu'on cherche \`a faire baisser}.
+\end{minipage}\hfill
+\begin{minipage}{0.46\textwidth}
+\begin{tikzpicture}
+\begin{axis}[width=\linewidth,height=4.4cm,xlabel={r\'esultat final du vendeur (\euro)},ytick=\empty,axis y line=none,axis x line*=bottom,
+  xmin=-14,xmax=7,ymin=0,ymax=0.2,tick label style={font=\scriptsize},label style={font=\scriptsize}]
+\addplot[name path=f,draw=bleu,line width=1pt,domain=-14:7,samples=200] {0.17*exp(-((x+1.2)^2)/(2*2.6^2))*(1+0.35*exp(-((x+7)^2)/8))};
+\path[name path=axe] (axis cs:-14,0)--(axis cs:7,0);
+\addplot[rouge!40] fill between[of=f and axe,soft clip={domain=-14:-6.1}];
+\draw[rouge,dashed,line width=0.8pt] (axis cs:-8.8,0)--(axis cs:-8.8,0.12);
+\node[font=\scriptsize,rouge,align=center] at (axis cs:-10.5,0.15) {5\,\% pires cas\\moyenne $\approx -8{,}81$\,\euro};
+\draw[gris] (axis cs:0,0)--(axis cs:0,0.19); \node[font=\scriptsize,gris,anchor=west] at (axis cs:0.2,0.185) {0\,\euro};
+\end{axis}
+\end{tikzpicture}
+\end{minipage}
+
+%======================================================================
+\section{Am\'eliorer la couverture : on tourne deux boutons}
+
+On garde la logique CRR, mais on lui ajoute deux r\'eglages :
+\begin{itemize}
+  \item \textbf{Bouton 1, la prudence ($\sigma_h$) :} calculer le delta comme si l'action \'etait plus agit\'ee qu'elle ne l'est.
+        On se couvre un peu plus fort, ce qui prot\`ege pendant les krachs.
+  \item \textbf{Bouton 2, la patience ($h$) :} ne pas r\'eajuster pour des petits \'ecarts. Tant que le nombre d'actions reste
+        \og \`a peu pr\`es bon \fg, c'est-\`a-dire dans une \textbf{bande} autour du delta, on ne touche \`a rien et on \'economise des frais.
+\end{itemize}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[width=0.62\textwidth,height=4.6cm,xlabel={cours de l'action (\euro)},ylabel={actions d\'etenues},xmin=60,xmax=150,ymin=0,ymax=1.05,
+  grid=major,grid style={gray!20},tick label style={font=\scriptsize},label style={font=\scriptsize},legend style={font=\scriptsize,at={(0.98,0.03)},anchor=south east,draw=none,fill=white}]
+\addplot[name path=hi,draw=none,domain=60:150,samples=100] {min(1,1/(1+exp(-(x-93)/13))+0.07)};
+\addplot[name path=lo,draw=none,domain=60:150,samples=100] {max(0,1/(1+exp(-(x-93)/13))-0.07)};
+\addplot[orange!35] fill between[of=hi and lo];
+\addplot[black,line width=1.1pt,domain=60:150,samples=100] {1/(1+exp(-(x-93)/13))};
+\legend{,,bande : on ne touche \`a rien,delta (cible id\'eale)}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+Il faut trouver le meilleur r\'eglage des deux boutons. Chaque essai co\^ute cher, car il faut rejouer des milliers de futurs.
+Trois fa\c{c}ons de chercher :
+
+\begin{center}
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}{>{\raggedright}p{2.6cm}>{\raggedright}p{6.6cm}>{\centering}p{1.6cm}>{\centering\arraybackslash}p{2.6cm}}
+\toprule
+\textbf{M\'ethode} & \textbf{Comment elle cherche} & \textbf{Essais} & \textbf{Fiabilit\'e} \\
+\midrule
+Grille & teste toutes les combinaisons une par une & 336 & s\^ure mais lente \\
+PSO \small(l'an dernier) & 10 \og explorateurs \fg{} se baladent et s'attirent vers le meilleur trouv\'e par le groupe & 60 & optimum atteint 15 fois sur 20, en 32 essais \\
+\textbf{Bay\'esien} \small(notre choix) & apr\`es chaque essai, se fait une \textbf{carte de ce qu'il sait et de ce qu'il ignore}, puis teste l\`a o\`u il a le plus de chances de progresser & 60 & \textbf{optimum atteint 20 fois sur 20, en 12 essais en moyenne} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{lecon}
+R\'esultat : la perte dans les pires cas passe de \textbf{8,81\,\euro{} \`a environ 7,16\,\euro{} ($-19\,\%$)}. Le meilleur r\'eglage
+est un $\sigma_h$ autour de 43\,\% au lieu de 31,6\,\% (on se couvre plus fort) avec une bande tr\`es fine. Le bay\'esien trouve
+ce r\'eglage aussi bien que la grille, en une douzaine d'essais au lieu de 336, et sans d\'ependre de la chance comme le PSO (test sur 20 lancements).
+\end{lecon}
+
+%======================================================================
+\section{Le deep hedging : apprendre une r\`egle au lieu de r\'egler deux boutons}
+
+Les deux boutons ont un d\'efaut : ils restent fix\'es pareil toute l'ann\'ee, que le march\'e soit calme ou en panique.
+Le \textbf{deep hedging} (Buehler et al., J.P.~Morgan, 2019) remplace les boutons par un \textbf{petit cerveau artificiel}.
+
+\begin{center}
+\begin{tikzpicture}[
+  inp/.style={draw=bleu,fill=bleu!8,rounded corners=2pt,font=\small,text width=3.6cm,align=left,minimum height=0.7cm},
+  arr/.style={-{Stealth[length=2.5mm]},line width=0.8pt,gris}]
+\node[inp] (i1) at (0,1.65) {temps restant};
+\node[inp] (i2) at (0,0.55) {cours de l'action vs 95\,\euro};
+\node[inp] (i3) at (0,-0.55) {delta CRR};
+\node[inp] (i4) at (0,-1.65) {agitation r\'ecente du march\'e};
+\begin{scope}[on background layer]\node[draw=violet,fill=violet!10,rounded corners=6pt,minimum width=3.2cm,minimum height=4.3cm] (net) at (5,0.25) {};\end{scope}
+\node[font=\small\bfseries,anchor=north] at (net.north) {r\'eseau de neurones};
+\foreach \y in {1,...,4} \node[circle,draw=violet,fill=white,inner sep=1.6pt] (a\y) at (4.1,\y*0.55-1.6) {};
+\foreach \y in {1,...,5} \node[circle,draw=violet,fill=white,inner sep=1.6pt] (b\y) at (5,\y*0.55-1.9) {};
+\foreach \y in {1,...,3} \node[circle,draw=violet,fill=white,inner sep=1.6pt] (c\y) at (5.9,\y*0.55-1.35) {};
+\begin{scope}[on background layer]
+\foreach \i in {1,...,4} \foreach \j in {1,...,5} \draw[violet!45,line width=0.3pt] (a\i)--(b\j);
+\foreach \i in {1,...,5} \foreach \j in {1,...,3} \draw[violet!45,line width=0.3pt] (b\i)--(c\j);
+\end{scope}
+\node[draw=vert,fill=vert!10,rounded corners=2pt,font=\small,text width=3.7cm,align=left] (out) at (10,0)
+  {\textbf{d\'ecision de la semaine}\\o\`u placer la bande\\autour du delta\\$\Rightarrow$ combien d'actions d\'etenir};
+\foreach \i in {i1,i2,i3,i4} \draw[arr] (\i.east)--(net.west);
+\draw[arr] (net)--(out);
+\node[font=\footnotesize\itshape,gris,below=0.25cm of net] {entra\^in\'e sur 20\,000 futurs simul\'es};
+\end{tikzpicture}
+\end{center}
+
+On l'entra\^ine en lui disant simplement : \emph{\og Fais que tes pires pertes soient les plus petites possibles, frais compris. \fg}
+Il apprend tout seul \`a se couvrir un peu plus quand c'est dangereux, et \`a moins bouger quand r\'eajuster co\^uterait des frais
+pour rien (par exemple juste avant l'\'ech\'eance, autour de 95\,\euro). Il retrouve m\^eme seul l'effet \og se couvrir plus fort \fg{}
+d\'ecouvert par la grille, mais seulement quand c'est utile.
+
+%======================================================================
+\section{GJR-GARCH : mieux conna\^itre l'agitation de l'action}
+
+\begin{minipage}{0.55\textwidth}
+Le GARCH ne remplace pas le PSO : ce n'est pas un optimiseur, c'est un \textbf{mod\`ele de la volatilit\'e}. Il regarde
+l'historique des cours et dit si on est en ce moment dans une p\'eriode agit\'ee ou calme. Le \textbf{GJR} ajoute une r\'ealit\'e
+des march\'es d'actions : \textbf{apr\`es une chute, \c{c}a s'agite plus qu'apr\`es une hausse} de m\^eme taille (graphique ci-contre).
+Un test statistique dans le notebook confirme qu'il faut garder cette asym\'etrie.
+
+\textbf{Deux usages :}
+\begin{enumerate}
+  \item \textbf{Choisir la volatilit\'e de d\'epart} pour CRR : il pr\'evoit l'agitation sur l'ann\'ee \`a venir au lieu de
+        supposer que le pass\'e se r\'ep\`ete.
+  \item \textbf{Faire un crash-test} : on plonge les strat\'egies dans un march\'e qu'elles n'ont jamais vu, construit \`a partir
+        de donn\'ees r\'eelles, pour v\'erifier qu'elles n'ont pas juste appris par c\oe ur le premier march\'e.
+\end{enumerate}
+\end{minipage}\hfill
+\begin{minipage}{0.41\textwidth}
+\begin{tikzpicture}
+\begin{axis}[width=\linewidth,height=5cm,xlabel={mouvement d'hier (\%)},ylabel={agitation de demain},ytick=\empty,
+  xmin=-5,xmax=5,ymin=0,ymax=4.6,grid=major,grid style={gray!20},tick label style={font=\scriptsize},label style={font=\scriptsize},
+  legend style={font=\scriptsize,at={(0.97,0.97)},anchor=north east,draw=none,fill=white}]
+\addplot[bleu,line width=1.1pt,domain=-5:5,samples=100] {0.85+0.098*x^2};
+\addplot[violet,line width=1.3pt,domain=-5:5,samples=100] {0.85+(0.002+0.138*(x<0))*x^2};
+\legend{GARCH (sym\'etrique),GJR-GARCH}
+\node[font=\scriptsize,violet,align=left,anchor=west] at (axis cs:-1.9,2.1) {chute $\Rightarrow$\\forte agitation};
+\end{axis}
+\end{tikzpicture}
+\end{minipage}
+
+%======================================================================
+\section{R\'esultats}
+
+Toutes les strat\'egies sont r\'egl\'ees sur certains futurs, puis jug\'ees sur \textbf{50\,000 futurs qu'elles n'ont jamais vus}.
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[ybar=3pt,bar width=0.55cm,width=0.95\textwidth,height=6cm,ymin=0,ymax=11.5,
+  ylabel={perte moyenne des 5\,\% pires cas (\euro)},symbolic x coords={CRR classique,PSO,Bay\'esien,Deep hedging},xtick=data,
+  tick label style={font=\small},label style={font=\small},nodes near coords,nodes near coords style={font=\scriptsize},
+  every node near coord/.append style={/pgf/number format/.cd,fixed,precision=2,use comma},
+  legend style={at={(0.5,1.03)},anchor=south,font=\small,draw=none,legend columns=2,column sep=12pt},enlarge x limits=0.15,grid=major,grid style={gray!15}]
+\addplot[fill=bleu,draw=bleu] coordinates {(CRR classique,8.81) (PSO,7.15) (Bay\'esien,7.16) (Deep hedging,6.85)};
+\addplot[fill=violet!70,draw=violet] coordinates {(CRR classique,9.44) (PSO,8.42) (Bay\'esien,8.42) (Deep hedging,8.05)};
+\legend{march\'e d'entra\^inement (Heston),crash-test (GJR-GARCH)}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+\begin{center}
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{lcccc}
+\toprule
+& \textbf{CRR classique} & \textbf{PSO} & \textbf{Bay\'esien} & \textbf{Deep hedging} \\
+\midrule
+Pire 5\,\% (march\'e Heston) & 8,81\,\euro & 7,15\,\euro & 7,16\,\euro & \textbf{6,85\,\euro} \\
+Gain par rapport \`a CRR & --- & $-18{,}8\,\%$ & $-18{,}7\,\%$ & $\mathbf{-22{,}3\,\%}$ \\
+Pire 5\,\% (crash-test GJR) & 9,44\,\euro & 8,42\,\euro & 8,42\,\euro & \textbf{8,05\,\euro} \\
+Gain par rapport \`a CRR & --- & $-10{,}8\,\%$ & $-10{,}8\,\%$ & $\mathbf{-14{,}6\,\%}$ \\
+Frais pay\'es en moyenne & 1,66\,\euro & 1,24\,\euro & 1,27\,\euro & \textbf{1,20\,\euro} \\
+\bottomrule
+\end{tabular}
+\end{center}
+{\footnotesize\color{gris} 50\,000 futurs de test. Crash-test : march\'e GJR-GARCH simul\'e avec des param\`etres typiques d'un indice actions ($\alpha = 0{,}02$, $\gamma = 0{,}15$, $\beta = 0{,}88$).}
+
+\begin{lecon}
+\begin{itemize}[leftmargin=12pt]
+  \item Dans le monde id\'eal, CRR donne le prix juste et une protection parfaite (\'ecart final = 0).
+  \item Dans un monde r\'ealiste, cette protection perd de l'argent dans les pires cas.
+  \item Optimiser deux r\'eglages fait gagner environ 19\,\% ; le \textbf{bay\'esien} le fait de fa\c{c}on plus fiable que le PSO.
+  \item Le \textbf{deep hedging} va plus loin ($-22\,\%$), et garde son avance dans un march\'e qu'il n'a jamais vu.
+\end{itemize}
+\end{lecon}
+
+\textbf{Les limites \`a assumer :} tout est test\'e sur des march\'es simul\'es ; si le mod\`ele de march\'e est faux, la strat\'egie
+peut l'\^etre aussi. Le deep hedging r\'eduit les grosses pertes mais disperse un peu plus les r\'esultats (\'ecart-type 3,02\,\euro{}
+contre 2,75\,\euro). Dans le monde parfait de Black-Scholes, le r\'eseau fait m\^eme moins bien que CRR (6,13\,\euro{} contre 5,51\,\euro) : il a appris une protection inutile quand la volatilit\'e est constante. Prochaine \'etape : tester sur l'historique r\'eel des donn\'ees anonymis\'ees.
+
+%======================================================================
+\section*{Petit lexique}
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{>{\bfseries}p{3.3cm}p{12.2cm}}
+Call & Droit (pas obligation) d'acheter une action \`a un prix fix\'e (95\,\euro) \`a une date fix\'ee (dans 1 an). \\
+Prime & Prix pay\'e aujourd'hui pour ce droit (16,47\,\euro{} dans notre arbre \`a 2 \'etapes). \\
+Volatilit\'e & \`A quel point l'action bouge. Plus elle bouge, plus l'option est ch\`ere. \\
+Delta & Nombre d'actions \`a d\'etenir pour se prot\'eger. \\
+Autofinanc\'e & On ne remet jamais d'argent de sa poche : on \'echange actions et cash, on emprunte ou on rembourse. \\
+Black-Scholes & Formule de prix en temps continu ; CRR s'en approche quand l'arbre devient fin. \\
+Heston & Mod\`ele de march\'e o\`u la volatilit\'e bouge toute seule et monte quand l'action chute. \\
+CVaR 95\,\% & Perte moyenne dans les 5\,\% pires sc\'enarios. C'est ce qu'on minimise. \\
+PSO & Optimisation par \og essaim \fg{} d'explorateurs. M\'ethode de l'an dernier. \\
+Bay\'esien & Optimisation qui construit une carte du probl\`eme pour choisir intelligemment ses essais. \\
+Deep hedging & R\'eseau de neurones entra\^in\'e \`a d\'ecider la couverture semaine par semaine. \\
+GJR-GARCH & Mod\`ele qui pr\'evoit l'agitation de l'action, plus forte apr\`es une chute. \\
+\end{tabular}
+
+\end{document}

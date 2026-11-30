@@ -1,0 +1,229 @@
+{
+  "contract": {
+    "S0": 100.0,
+    "K": 95.0,
+    "T": 1.0,
+    "r": 0.03960525459235946,
+    "sigma": 0.3155726366246521,
+    "q": 0.0,
+    "kind": "call",
+    "style": "european"
+  },
+  "hand_case": {
+    "price_N2": 16.47277163104409,
+    "C_up": 31.862745098039216,
+    "C_down": 2.3965141612200433,
+    "delta0": 0.654805131929315,
+    "bank0": -49.00774156188741,
+    "u": 1.25,
+    "d": 0.8,
+    "p": 0.4888888888888889,
+    "max_replication_error": 1.4210854715202004e-14
+  },
+  "convergence": {
+    "price_bs": 16.826870987350922,
+    "delta_bs": 0.6721397976553962,
+    "abs_error_N1000": {
+      "CRR": 0.002660821163310345,
+      "JR": 0.001563278416057301,
+      "Tian": 0.001977555311793111,
+      "LR": 4.601440863893913e-07
+    },
+    "richardson_LR_101": 1.3240833851568823e-07
+  },
+  "greeks": {
+    "delta": {
+      "tree": 0.672087842773162,
+      "bs": 0.6721397976553962
+    },
+    "gamma": {
+      "tree": 0.011454203797490518,
+      "bs": 0.011445893060185015
+    },
+    "theta": {
+      "tree": -7.6948582521602304,
+      "bs": -7.6948528954256314
+    },
+    "vega": {
+      "tree": 0.361200880913195,
+      "bs": 0.36120106515263933
+    },
+    "rho": {
+      "tree": 0.5038707317171109,
+      "bs": 0.5038710877818869
+    }
+  },
+  "american": {
+    "american_put": 7.974379087882252,
+    "european_put": 7.458941265783351,
+    "early_exercise_premium": 0.5154378220989004
+  },
+  "implied_vol": {
+    "market_price": 17.5,
+    "sigma": 0.33417957710020524
+  },
+  "market": {
+    "N": 52,
+    "cost": 0.005,
+    "model": "heston",
+    "vol_long": null,
+    "kappa": 2.0,
+    "xi": 0.5,
+    "rho": -0.7,
+    "jump_intensity": 0.0,
+    "jump_mean": -0.1,
+    "jump_std": 0.1,
+    "substeps": 5,
+    "gjr_alpha": 0.02,
+    "gjr_gamma": 0.15,
+    "gjr_beta": 0.88
+  },
+  "premium": 16.877960345841142,
+  "baseline": {
+    "frictionless": {
+      "CVaR 95 %": 6.584348850378373,
+      "VaR 95 %": 4.447447144562764,
+      "P&L moyen": 0.20649128939341577,
+      "écart-type": 2.640247678875186,
+      "proba de perte": 0.41408
+    },
+    "with_costs": {
+      "CVaR 95 %": 8.812312396056377,
+      "VaR 95 %": 6.488155101054072,
+      "P&L moyen": -1.4566624037731457,
+      "écart-type": 2.754369697593506,
+      "proba de perte": 0.69374
+    }
+  },
+  "grid": {
+    "sigma_h": 0.43864596490826646,
+    "h": 0.01,
+    "cvar_opt": 6.962674423274163,
+    "evals": 336
+  },
+  "optimizers": {
+    "PSO": {
+      "cvar_opt_mean": 6.970643176376636,
+      "cvar_opt_std": 0.01599254120617119,
+      "cvar_test_mean": 7.171214861184652,
+      "cvar_test_std": 0.026425737394368945,
+      "success_rate": 0.75,
+      "evals_to_grid_mean": 32.333333333333336,
+      "time_mean_s": 2.3573972463607786
+    },
+    "Bayésien": {
+      "cvar_opt_mean": 6.95319874933144,
+      "cvar_opt_std": 0.00010933543268101313,
+      "cvar_test_mean": 7.161477506578865,
+      "cvar_test_std": 0.000925231692352348,
+      "success_rate": 1.0,
+      "evals_to_grid_mean": 11.75,
+      "time_mean_s": 5.086689388751983
+    },
+    "Aléatoire": {
+      "cvar_opt_mean": 7.029010748816046,
+      "cvar_opt_std": 0.08719198386837533,
+      "cvar_test_mean": 7.206892230552077,
+      "cvar_test_std": 0.05951192744079718,
+      "success_rate": 0.35,
+      "evals_to_grid_mean": 28.285714285714285,
+      "time_mean_s": 2.3672285318374633
+    }
+  },
+  "optimizer_budget": 60,
+  "optimizer_seeds": 20,
+  "deep_hedging_train_s": 187.52139711380005,
+  "comparison_heston": {
+    "Delta CRR": {
+      "CVaR 95 %": 8.812312396056377,
+      "VaR 95 %": 6.488155101054072,
+      "P&L moyen": -1.4566624037731457,
+      "écart-type": 2.754369697593506,
+      "proba de perte": 0.69374,
+      "frais payés": 1.6631536931665614,
+      "gain CVaR vs delta CRR": 0.0
+    },
+    "Leland (σ = 34.3%)": {
+      "CVaR 95 %": 8.269248733235973,
+      "VaR 95 %": 6.138418737672107,
+      "P&L moyen": -1.4176752867129836,
+      "écart-type": 2.681870140763296,
+      "proba de perte": 0.70252,
+      "frais payés": 1.6251335252575223,
+      "gain CVaR vs delta CRR": 0.06162555733537467
+    },
+    "Bande optimisée PSO": {
+      "CVaR 95 %": 7.153097536364124,
+      "VaR 95 %": 5.716839175413637,
+      "P&L moyen": -1.0343542741226706,
+      "écart-type": 2.875540921506474,
+      "proba de perte": 0.6418,
+      "frais payés": 1.2419611087689282,
+      "gain CVaR vs delta CRR": 0.18828370864777488
+    },
+    "Bande optimisée bayésien": {
+      "CVaR 95 %": 7.160830245367548,
+      "VaR 95 %": 5.724540281739534,
+      "P&L moyen": -1.0651151494917512,
+      "écart-type": 2.8544397202057405,
+      "proba de perte": 0.64662,
+      "frais payés": 1.2730440054276966,
+      "gain CVaR vs delta CRR": 0.18740621944223046
+    },
+    "Deep hedging": {
+      "CVaR 95 %": 6.848171570585364,
+      "VaR 95 %": 5.445880518218933,
+      "P&L moyen": -0.9953524137118506,
+      "écart-type": 3.022684396860114,
+      "proba de perte": 0.64238,
+      "frais payés": 1.2038151260309007,
+      "gain CVaR vs delta CRR": 0.22288597330593862
+    }
+  },
+  "sigma_leland": 0.343136944452129,
+  "robustness": {
+    "Heston (entraînement)": {
+      "Delta CRR": 8.812312396056377,
+      "Leland": 8.269248733235973,
+      "Bande optimisée PSO": 7.153097536364124,
+      "Bande optimisée bayésien": 7.160830245367548,
+      "Deep hedging": 6.848171570585364
+    },
+    "Bates (Heston + sauts)": {
+      "Delta CRR": 10.217314531191686,
+      "Leland": 9.615310392671716,
+      "Bande optimisée PSO": 8.138128664854879,
+      "Bande optimisée bayésien": 8.161888340409599,
+      "Deep hedging": 7.795060249808015
+    },
+    "GJR-GARCH": {
+      "Delta CRR": 9.436419868502073,
+      "Leland": 9.061513255909597,
+      "Bande optimisée PSO": 8.416401292613106,
+      "Bande optimisée bayésien": 8.420631142396413,
+      "Deep hedging": 8.054471974554673
+    },
+    "Black-Scholes (GBM)": {
+      "Delta CRR": 5.514099379777467,
+      "Leland": 5.0218863806825045,
+      "Bande optimisée PSO": 5.209208124669576,
+      "Bande optimisée bayésien": 5.099503296811133,
+      "Deep hedging": 6.126362413800875
+    }
+  },
+  "garch": {
+    "LR": 64.4586676562958,
+    "p_value": 9.992007221626409e-16,
+    "best": "GJR-GARCH",
+    "sigma_forecast": 0.17587158421423016,
+    "sigma_hist": 0.1539195911129148,
+    "gamma": 0.13779349590677759,
+    "true_params": {
+      "alpha": 0.02,
+      "gamma": 0.15,
+      "beta": 0.88
+    }
+  },
+  "runtime_s": 470.1828544139862,
+  "quick": false
+}

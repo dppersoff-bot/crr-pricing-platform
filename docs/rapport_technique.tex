@@ -1,0 +1,473 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{textcomp}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\newcommand{\euro}{\texteuro}
+\newcommand{\og}{\guillemotleft\,}
+\newcommand{\fg}{\,\guillemotright}
+\definecolor{navy}{HTML}{1F3B73}
+\titleformat{\section}{\large\bfseries\color{navy}}{\thesection.}{0.5em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.5em}{}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\setlist{itemsep=2pt,topsep=3pt}
+\captionsetup{font=small,labelfont=bf}
+\pagestyle{fancy}\fancyhf{}\renewcommand{\headrulewidth}{0pt}
+\fancyfoot[L]{\footnotesize\color{gray}Plateforme de pricing CRR -- rapport technique}
+\fancyfoot[R]{\footnotesize\color{gray}\thepage}
+\sloppy
+
+\begin{document}
+
+\begin{titlepage}
+\vspace*{3cm}
+{\color{gray}\small ESILV \textperiodcentered{} Master 1 Ingénierie financière \textperiodcentered{} Projet PI\textsuperscript{2} n\textsuperscript{o}\,185}\\[0.6cm]
+{\Huge\bfseries\color{navy} Plateforme de pricing CRR}\\[0.4cm]
+{\Large Prix, couverture autofinancée et couverture optimisée sous frictions}\\[1.4cm]
+{\large Dorian PAYET \quad\textperiodcentered\quad William GUERRIN GARNIER}\\[0.2cm]
+{\color{gray}Novembre 2026}\\[2.5cm]
+\begin{minipage}{0.88\textwidth}
+\textbf{Résumé.} Ce rapport présente une plateforme complète de valorisation et de couverture d'options par arbres binomiaux.
+Le moteur implémente quatre arbres (Cox-Ross-Rubinstein, Jarrow-Rudd, Tian, Leisen-Reimer), les options européennes et
+américaines avec dividendes, les grecques et la volatilité implicite. Il retrouve exactement le calcul à la main du cas
+d'étude (16{,}4728\,\euro{} à deux périodes) et réplique l'option sur chaque chemin de l'arbre avec un écart de l'ordre de
+$10^{-14}$. Leisen-Reimer atteint le prix de Black-Scholes à $4{,}6 \times 10^{-7}$\,\euro{} près pour $N = 1\,001$.
+La couverture est ensuite testée dans des marchés simulés réalistes (Heston, Bates, GJR-GARCH) avec frais de
+transaction : la perte moyenne dans les 5\,\% pires scénarios (CVaR) y atteint 8{,}81\,\euro. Une stratégie à
+bande de non-transaction, optimisée par optimisation bayésienne, la réduit de 19\,\%, et un réseau de deep
+hedging de 22\,\%. Sur 20 lancements à budget égal, l'optimisation bayésienne atteint l'optimum dans 100\,\% des
+cas en 11{,}8 évaluations en moyenne, contre 75\,\% et 32{,}3 évaluations pour le PSO.
+Le code (package Python, 30 tests automatisés, application Streamlit, notebooks exécutés) est entièrement reproductible.
+\end{minipage}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+%======================================================================
+\section{Objectifs et démarche}
+
+Le sujet PI\textsuperscript{2} n\textsuperscript{o}\,185 demande de construire une plateforme de valorisation fondée sur le
+modèle de Cox, Ross et Rubinstein (1979) : calculer le prix d'un call européen dans un arbre binomial, construire la
+couverture autofinancée qui le réplique, montrer la convergence vers Black-Scholes, relier le moteur à une interface,
+puis étudier les limites des hypothèses du modèle. Le travail s'organise en trois blocs.
+
+\begin{enumerate}
+\item \textbf{Le monde du modèle} (sections 2 à 5) : moteur de prix pour un nombre quelconque de périodes, vérifié contre
+le calcul manuel ; couverture autofinancée chemin par chemin ; convergence vers Black-Scholes et méthodes accélérées ;
+extensions (grecques, volatilité implicite, options américaines, dividendes).
+\item \textbf{Le monde réel} (sections 6 à 9) : la couverture CRR est appliquée dans des marchés simulés qui violent les
+hypothèses du modèle ; on mesure le risque résiduel puis on le réduit par optimisation (grille, PSO, optimisation
+bayésienne) et par apprentissage (deep hedging), avant de tester la robustesse des stratégies.
+\item \textbf{L'estimation de la volatilité} (section 10) et \textbf{la plateforme logicielle} (section 11).
+\end{enumerate}
+
+%======================================================================
+\section{Le modèle binomial de Cox-Ross-Rubinstein}
+
+\subsection{Construction de l'arbre}
+L'échéance $T$ est découpée en $N$ périodes de durée $\Delta t = T/N$. À chaque période, le cours est multiplié par $u$
+(hausse) ou $d$ (baisse) ; le nœud $(i, j)$, atteint après $j$ hausses en $i$ périodes, porte le cours
+$S_{i,j} = S_0\,u^{j}d^{\,i-j}$. CRR choisit
+\[
+u = e^{\sigma\sqrt{\Delta t}}, \qquad d = \frac1u, \qquad p = \frac{e^{(r-q)\Delta t} - d}{u-d},
+\]
+où $p$ est la probabilité risque-neutre de hausse et $q$ le rendement de dividende continu. L'absence d'arbitrage impose
+$d < e^{(r-q)\Delta t} < u$ ; le moteur vérifie cette condition et refuse de calculer sinon.
+
+\subsection{Valorisation par induction arrière}
+À l'échéance, la valeur est le payoff, $V_{N,j} = \max(S_{N,j} - K, 0)$ pour un call. On remonte ensuite l'arbre :
+\[
+V_{i,j} = e^{-r\Delta t}\left[p\,V_{i+1,j+1} + (1-p)\,V_{i+1,j}\right].
+\]
+Le prix est $V_{0,0}$. L'implémentation ne garde qu'une rangée de l'arbre en mémoire ($O(N)$) ; une formule fermée
+vectorisée (somme binomiale) sert aux simulations, où le prix et le delta sont évalués sur des dizaines de milliers de
+cours à la fois.
+
+\subsection{Cas d'étude et vérification}
+Le cas retenu est un call européen sans dividende : $S_0 = 100$, $K = 95$, $T = 1$ an, $N = 2$ semestres, avec $\sigma$ et
+$r$ choisis pour obtenir $u = 1{,}25$, $d = 0{,}80$ et $e^{r\Delta t} = 1{,}02$, d'où $p = 22/45$. Le programme retrouve
+toutes les valeurs du calcul manuel, y compris aux nœuds intermédiaires (table~\ref{tab:hand}, figure~\ref{fig:tree}).
+
+\begin{table}[h]\centering\small
+\begin{tabular}{lccc}\toprule
+Nœud & Calcul manuel (fraction exacte) & Programme & Écart \\\midrule
+Origine & $3\,470\,500 / 210\,681$ & 16{,}472772 & $< 10^{-14}$ \\
+Après une hausse & $1\,625 / 51$ & 31{,}862745 & $< 10^{-14}$ \\
+Après une baisse & $1\,100 / 459$ & 2{,}396514 & $< 10^{-14}$ \\
+Échéance (HH, HB, BB) & $61{,}25$ ; $5$ ; $0$ & $61{,}25$ ; $5$ ; $0$ & $0$ \\\bottomrule
+\end{tabular}
+\caption{Vérification du moteur contre le calcul à la main (test automatisé \texttt{test\_hand\_calculation\_two\_periods}).}
+\label{tab:hand}
+\end{table}
+
+\begin{figure}[h]\centering
+\includegraphics[width=0.62\textwidth]{../figures/01_arbre_N2.png}
+\caption{Arbre à deux périodes : cours $S$, valeur du call $C$ et delta $\Delta$ à chaque nœud.}
+\label{fig:tree}
+\end{figure}
+
+%======================================================================
+\section{La couverture autofinancée}
+
+Le vendeur du call encaisse la prime et construit un portefeuille de $\Delta_{i,j}$ actions et d'un montant
+$B_{i,j}$ au compte bancaire :
+\[
+\Delta_{i,j} = e^{-q\Delta t}\,\frac{V_{i+1,j+1} - V_{i+1,j}}{S_{i+1,j+1} - S_{i+1,j}}, \qquad B_{i,j} = V_{i,j} - \Delta_{i,j}S_{i,j}.
+\]
+Entre deux dates, le compte est capitalisé au taux sans risque et les dividendes sont réinvestis en actions. À chaque
+date, le vendeur ajuste son nombre d'actions en finançant l'opération par le compte : la stratégie est
+\textbf{autofinancée},
+\[
+\Delta_i\,e^{q\Delta t}S_{i+1} + e^{r\Delta t}B_i = \Delta_{i+1}S_{i+1} + B_{i+1},
+\]
+et à l'échéance le portefeuille vaut exactement la somme due. Dans le cas d'étude, le vendeur achète
+0{,}6548 action et emprunte 49{,}01\,\euro{} ; après une hausse il complète jusqu'à 1 action, après une baisse il
+revend et rembourse une partie de sa dette. Le module \texttt{replication} rejoue les $2^N$ chemins et vérifie
+l'égalité portefeuille = option à chaque nœud : l'écart maximal est de $1{,}4 \times 10^{-14}$ pour $N = 2$, et reste inférieur à
+$10^{-12}$ pour $N = 8$ (256 chemins), pour un call ou un put, avec ou sans dividende.
+
+\begin{figure}[h]\centering
+\includegraphics[width=\textwidth]{../figures/02_replication.png}
+\caption{Composition du portefeuille de couverture sur les quatre chemins : la valeur du portefeuille (points noirs)
+coïncide avec la valeur de l'option (carrés) à chaque date.}
+\end{figure}
+
+\textbf{Interprétation.} Le prix de l'option est le coût de fabrication de sa couverture : le vendeur ne parie pas sur
+la direction du marché. La probabilité $p$ n'est pas une prévision, c'est l'unique pondération compatible avec
+l'absence d'arbitrage.
+
+%======================================================================
+\section{Convergence vers Black-Scholes et méthodes accélérées}
+
+Quand $N \to \infty$, le prix CRR converge vers celui de Black-Scholes-Merton,
+\[
+C^{BS} = S_0e^{-qT}\mathcal N(d_1) - Ke^{-rT}\mathcal N(d_2), \qquad
+d_{1,2} = \frac{\ln(S_0/K) + (r - q \pm \sigma^2/2)T}{\sigma\sqrt T},
+\]
+et le delta initial vers $e^{-qT}\mathcal N(d_1)$. Pour le cas d'étude, $C^{BS} = 16{,}8269$\,\euro{} et
+$\mathcal N(d_1) = 0{,}6721$. L'erreur de CRR décroît en $1/N$ mais oscille, car la position de $K$ par rapport aux
+nœuds terminaux change avec $N$. Trois variantes sont implémentées et comparées :
+
+\begin{itemize}
+\item \textbf{Jarrow-Rudd (1983)} : la dérive est placée dans les facteurs, $u, d = e^{(r - q - \sigma^2/2)\Delta t \pm \sigma\sqrt{\Delta t}}$ ;
+\item \textbf{Tian (1993)} : $u$ et $d$ égalent les trois premiers moments de la loi lognormale ;
+\item \textbf{Leisen-Reimer (1996)} : les probabilités sont obtenues par inversion de Peizer-Pratt de $d_1$ et $d_2$,
+ce qui centre l'arbre sur $K$ et donne une erreur en $1/N^2$ sans oscillation ($N$ impair).
+\end{itemize}
+
+\begin{figure}[h]\centering
+\includegraphics[width=\textwidth]{../figures/03_convergence_methodes.png}
+\caption{Erreur de prix et de delta par rapport à Black-Scholes, en échelle log-log.}
+\end{figure}
+
+\begin{table}[h]\centering\small
+\begin{tabular}{lcccc}\toprule
+& CRR & Jarrow-Rudd & Tian & Leisen-Reimer \\\midrule
+$|$prix $-$ BS$|$ à $N \approx 1\,000$ (\euro) & $2{,}7 \times 10^{-3}$ & $1{,}6 \times 10^{-3}$ & $2{,}0 \times 10^{-3}$ & $4{,}6 \times 10^{-7}$ \\\bottomrule
+\end{tabular}
+\caption{Erreur de prix à $N \approx 1\,000$. L'extrapolation de Richardson appliquée à Leisen-Reimer ($N = 101$ et $203$)
+réduit l'erreur à $1{,}3 \times 10^{-7}$\,\euro.}
+\end{table}
+
+\begin{figure}[h]\centering
+\includegraphics[width=\textwidth]{../figures/04_prix_delta_N.png}
+\caption{Prix et delta initial selon $N$ : CRR oscille autour de Black-Scholes, Leisen-Reimer converge sans oscillation.}
+\end{figure}
+
+%======================================================================
+\section{Extensions du moteur}
+
+\subsection{Grecques}
+Le delta, le gamma et le thêta sont lus dans les premiers nœuds de l'arbre, sans recalcul ; le vega et le rho sont
+obtenus par différences finies centrées. Avec Leisen-Reimer et $N = 1\,001$, les grecques coïncident avec les formules
+fermées de Black-Scholes (table~\ref{tab:greeks}).
+
+\begin{table}[h]\centering\small
+\begin{tabular}{lcccccc}\toprule
+& Prix & Delta & Gamma & Thêta (an) & Vega (1 pt) & Rho (1 pt) \\\midrule
+Arbre LR & 16{,}8269 & 0{,}6721 & 0{,}01145 & -7{,}6949 & 0{,}3612 & 0{,}5039 \\
+Black-Scholes & 16{,}8269 & 0{,}6721 & 0{,}01145 & -7{,}6949 & 0{,}3612 & 0{,}5039 \\\bottomrule
+\end{tabular}
+\caption{Grecques du call du cas d'étude.}\label{tab:greeks}
+\end{table}
+
+\subsection{Volatilité implicite}
+La volatilité implicite est le $\sigma$ qui fait coïncider le prix de l'arbre avec un prix observé ; elle est obtenue par
+la méthode de Brent. Pour un prix de marché de 17{,}50\,\euro, on obtient $\sigma^{imp} = 33{,}42$\,\%. C'est le cas le
+plus simple de calibration : avec une seule inconnue, une méthode de recherche de racine suffit.
+
+\subsection{Options américaines}
+À chaque nœud, la valeur devient $\max(\text{payoff}, \text{valeur de continuation})$. Le moteur retrouve l'exemple de
+référence de Hull (put américain $S = K = 50$, $r = 10\,\%$, $\sigma = 40\,\%$, 5 mois) : 4,49 avec 5 périodes et
+4,284 en limite. Pour un put à la monnaie ($S = K = 100$, $\sigma = 25\,\%$, $r = 5\,\%$), la prime d'exercice anticipé vaut
+0{,}515\,\euro{} ; la figure~\ref{fig:amer} montre la frontière d'exercice.
+
+\begin{figure}[h]\centering
+\includegraphics[width=\textwidth]{../figures/05_put_americain.png}
+\caption{Put américain : frontière d'exercice anticipé et comparaison avec le put européen.}\label{fig:amer}
+\end{figure}
+
+%======================================================================
+\section{La couverture dans un marché réaliste}
+
+\subsection{Pourquoi la couverture parfaite ne l'est plus}
+La réplication exacte repose sur trois hypothèses : volatilité constante, réajustement continu, absence de frais. Pour
+mesurer ce qu'il en reste, on simule le marché avec trois dynamiques qui violent ces hypothèses, toutes sous la mesure
+risque-neutre :
+\begin{itemize}
+\item \textbf{Heston (1993)} : $dS_t/S_t = (r-q)dt + \sqrt{v_t}\,dW_t^S$, $dv_t = \kappa(\theta - v_t)dt + \xi\sqrt{v_t}\,dW_t^v$,
+$d\langle W^S, W^v\rangle_t = \rho\,dt$, avec $\kappa = 2$, $\sqrt\theta = \sigma$, $\xi = 0{,}5$, $\rho = -0{,}7$
+(schéma d'Euler \og full truncation \fg{} de Lord et al., 2010) ;
+\item \textbf{Bates} : Heston avec des sauts lognormaux (1 par an en moyenne, $-8\,\%$ en moyenne) ;
+\item \textbf{GJR-GARCH} : rendements quotidiens à volatilité conditionnelle asymétrique (section 10).
+\end{itemize}
+Le vendeur couvre le call avec le delta CRR, réajuste chaque semaine ($N = 52$) et paie 0,5\,\% du montant échangé.
+
+\subsection{Mesure du risque}
+Le P\&L actualisé du vendeur est
+\begin{align*}
+\text{P\&L} = C_0 &+ \sum_{t=0}^{N-1}\delta_t\left(e^{q\Delta t}\tilde S_{t+1} - \tilde S_t\right) \\
+&- c\sum_{t=0}^{N}\left|\delta_t - e^{q\Delta t}\delta_{t-1}\right|\tilde S_t - e^{-rT}(S_T - K)^+ ,
+\end{align*}
+avec $\tilde S_t = e^{-rt}S_t$. On mesure le risque par la \textbf{CVaR à 95\,\%}, perte moyenne dans les 5\,\% pires
+scénarios (Rockafellar et Uryasev, 2000), plus pertinente que l'écart-type pour un vendeur d'options exposé aux krachs.
+
+\begin{figure}[h]\centering
+\includegraphics[width=0.9\textwidth]{../figures/06_pnl_heston.png}
+\caption{P\&L de la couverture delta CRR dans un marché de Heston ($50\,000$ trajectoires de test).}
+\end{figure}
+
+Sans frais, la volatilité stochastique seule laisse une CVaR de 6{,}58\,\euro{} ; avec 0,5\,\% de frais, elle
+monte à 8{,}81\,\euro{} et la probabilité de perte à 69\,\%. La figure~\ref{fig:freq} montre l'arbitrage
+fondamental de la couverture discrète : réajuster plus souvent réduit l'erreur de modèle mais multiplie les frais.
+Avec 0,5\,\% de frais, la CVaR est minimale autour d'un réajustement hebdomadaire et remonte au-delà.
+
+\begin{figure}[h]\centering
+\includegraphics[width=0.7\textwidth]{../figures/07_frequence_frais.png}
+\caption{CVaR de la couverture delta CRR selon la fréquence de réajustement et le niveau de frais.}\label{fig:freq}
+\end{figure}
+
+%======================================================================
+\section{Optimisation de la couverture}
+
+\subsection{Une stratégie à deux réglages}
+On garde la logique CRR mais on lui donne deux paramètres :
+\[
+\delta_t = \min\!\Big(\max\big(e^{q\Delta t}\delta_{t-1},\ \Delta^{CRR}_t(\sigma_h) - h\big),\ \Delta^{CRR}_t(\sigma_h) + h\Big).
+\]
+$\sigma_h$ est la volatilité utilisée pour calculer le delta : Leland (1985) montre qu'avec des frais il faut couvrir avec
+une volatilité majorée, $\sigma_L = \sigma\sqrt{1 + \sqrt{2/\pi}\,k/(\sigma\sqrt{\Delta t})}$ (ici 34{,}3\,\%).
+$h$ est la demi-largeur d'une bande de non-transaction autour du delta (Whalley et Wilmott, 1997) : on ne réajuste que
+si la position en sort, et seulement jusqu'au bord. Le problème est
+\[
+(\sigma_h^\star, h^\star) = \arg\min\ J(\sigma_h, h) = \text{CVaR}_{95}\big(\text{P\&L}(\sigma_h, h)\big),
+\]
+estimé sur 4\,000 trajectoires fixes (nombres aléatoires communs). $J$ n'a pas de gradient analytique : il faut un
+optimiseur \og boîte noire \fg, et chaque évaluation est une simulation complète.
+
+\subsection{Trois optimiseurs à budget égal}
+\begin{itemize}
+\item \textbf{Grille} : 336 évaluations, référence ; optimum $\sigma_h = 43{,}9$\,\%, $h = 0{,}010$, CVaR 6{,}963\,\euro.
+\item \textbf{PSO} (Kennedy et Eberhart, 1995) : 10 particules attirées par leur meilleure position et celle de l'essaim,
+$v \leftarrow \omega v + c_1r_1(p - x) + c_2r_2(g - x)$ ; c'est la méthode utilisée par le groupe de l'an dernier.
+\item \textbf{Optimisation bayésienne} : un processus gaussien (noyau de Matérn 5/2 et bruit blanc) modélise $J$ à partir
+des évaluations passées ; le point suivant maximise l'amélioration espérée
+$\text{EI}(\theta) = (J^\star - \mu(\theta) - \xi)\,\mathcal N(z) + s(\theta)\,\varphi(z)$ (Jones et al., 1998).
+\item \textbf{Recherche aléatoire} : référence naïve.
+\end{itemize}
+Chaque méthode dispose de 60 évaluations et est relancée avec 20 graines. Les réglages trouvés sont ensuite évalués sur
+50\,000 trajectoires de test jamais vues.
+
+\begin{figure}[h]\centering
+\includegraphics[width=\textwidth]{../figures/08_paysage_optimisation.png}
+\caption{Paysage de l'objectif et points évalués par le PSO et par l'optimisation bayésienne (graine 0).}
+\end{figure}
+
+\begin{table}[h]\centering\small
+\begin{tabular}{lcccc}\toprule
+& Taux de succès & Évaluations nécessaires & CVaR test moyenne & Écart-type entre graines \\\midrule
+Aléatoire & 35\,\% & 28{,}3 & 7{,}207\,\euro & 0{,}060\,\euro \\
+PSO & 75\,\% & 32{,}3 & 7{,}171\,\euro & 0{,}026\,\euro \\
+Bayésien & \textbf{100\,\%} & \textbf{11{,}8} & \textbf{7{,}161\,\euro} & \textbf{0{,}0009\,\euro} \\\bottomrule
+\end{tabular}
+\caption{Benchmark sur 20 graines, budget de 60 évaluations. Succès : meilleure valeur à moins de 0,02\,\euro{} de
+l'optimum de la grille ; évaluations : nombre moyen d'évaluations pour y parvenir.}
+\end{table}
+
+\begin{figure}[h]\centering
+\includegraphics[width=\textwidth]{../figures/09_benchmark_optimiseurs.png}
+\caption{Gauche : meilleure CVaR trouvée selon le nombre d'évaluations (médiane et bande 10--90\,\%). Droite : CVaR hors
+échantillon des réglages trouvés.}
+\end{figure}
+
+\textbf{Conclusion sur le PSO.} Le problème n'a que deux dimensions et son paysage est régulier : le PSO y converge,
+mais il dépense ses évaluations sans mémoire globale du paysage et son résultat dépend de la graine. L'optimisation
+bayésienne exploite toutes les évaluations passées et devient pertinente dès que chaque évaluation coûte cher. Les deux
+réglages optimaux concordent : couvrir avec $\sigma_h \approx 43\,\%$ (bien au-dessus de $\sigma$ et même de
+$\sigma_L$, car la corrélation négative de Heston fait monter la volatilité dans les krachs) et une bande fine.
+
+%======================================================================
+\section{Deep hedging}
+
+\subsection{Principe}
+Les deux réglages précédents sont fixes pour toutes les dates et tous les états du marché. Le deep hedging (Buehler,
+Gonon, Teichmann et Wood, 2019) remplace la règle par un réseau de neurones entraîné directement à minimiser le risque
+du P\&L. On utilise l'architecture à bande de non-transaction d'Imaki et al. (2021), qui reprend la structure optimale
+de Whalley-Wilmott :
+\begin{gather*}
+(a_t, b_t, c_t) = \text{MLP}_\phi(x_t), \qquad \delta_t = \min\big(\max(\delta_{t-1}, L_t),\, U_t\big), \\
+L_t = \Delta_t^{CRR} + a_t - \text{softplus}(b_t), \qquad U_t = \Delta_t^{CRR} + a_t + \text{softplus}(c_t).
+\end{gather*}
+L'état observé $x_t$ contient le temps écoulé, la moneyness, le delta CRR et une volatilité réalisée récente (moyenne
+mobile exponentielle). Le réseau (4 $\to$ 32 $\to$ 32 $\to$ 3, tanh) minimise l'écriture de Rockafellar-Uryasev de la CVaR,
+$\min_{\phi, w}\ w + \frac{1}{0{,}05\,M}\sum_m(-\text{P\&L}_m - w)^+$, par Adam sur 20\,000 trajectoires. Le gradient est
+calculé exactement par rétropropagation à travers les 52 dates (la position dépend de la précédente) ; il est écrit en
+numpy et vérifié par différences finies dans les tests. L'entraînement dure environ 3 minutes sur un portable.
+
+\begin{figure}[h]\centering
+\includegraphics[width=\textwidth]{../figures/10_deep_hedging.png}
+\caption{Apprentissage et bande apprise autour du delta CRR à mi-parcours et en fin de vie de l'option.}
+\end{figure}
+
+Le réseau détient plus d'actions que le delta CRR quand le cours est bas et moins quand il est haut : sa règle est plus
+\og plate \fg, comme un delta calculé avec une volatilité plus élevée. Il retrouve ainsi seul l'effet mis en évidence
+par l'optimisation, mais en l'adaptant à l'état du marché, et il lisse la marche du delta près de l'échéance, là où
+réajuster coûte le plus de frais.
+
+\subsection{Comparaison hors échantillon}
+
+\begin{table}[h]\centering\footnotesize
+\begin{tabular}{lcccccc}\toprule
+Stratégie & CVaR 95\,\% & VaR 95\,\% & P\&L moyen & Écart-type & Frais payés & Gain de CVaR \\\midrule
+Delta CRR & 8{,}81 & 6{,}49 & $-$1{,}46 & 2{,}75 & 1{,}66 & --- \\
+Leland & 8{,}27 & 6{,}14 & $-$1{,}42 & 2{,}68 & 1{,}63 & $-6{,}2$\,\% \\
+Bande PSO & 7{,}15 & 5{,}72 & $-$1{,}03 & 2{,}88 & 1{,}24 & $-18{,}8$\,\% \\
+Bande bayésien & 7{,}16 & 5{,}72 & $-$1{,}07 & 2{,}85 & 1{,}27 & $-18{,}7$\,\% \\
+Deep hedging & 6{,}85 & 5{,}45 & $-$1{,}00 & 3{,}02 & 1{,}20 & $-22{,}3$\,\% \\
+\bottomrule
+\end{tabular}
+\caption{Marché de Heston, frais 0,5\,\%, réajustement hebdomadaire, 50\,000 trajectoires de test.}
+\end{table}
+
+\begin{figure}[h]\centering
+\includegraphics[width=\textwidth]{../figures/11_comparaison_strategies.png}
+\caption{Distribution du P\&L et CVaR des stratégies.}
+\end{figure}
+
+%======================================================================
+\section{Robustesse}
+
+Une stratégie réglée dans un modèle peut sur-apprendre ce modèle. Les stratégies, figées, sont donc appliquées dans des
+marchés qu'elles n'ont jamais vus (table~\ref{tab:rob}, figure~\ref{fig:rob}).
+
+\begin{table}[h]\centering\small
+\begin{tabular}{lccccc}\toprule
+Marché & Delta CRR & Leland & Bande PSO & Bande bayésien & Deep hedging \\\midrule
+Heston (entraînement) & 8{,}81 & 8{,}27 & 7{,}15 & 7{,}16 & \textbf{6{,}85} \\
+Bates (Heston + sauts) & 10{,}22 & 9{,}62 & 8{,}14 & 8{,}16 & \textbf{7{,}80} \\
+GJR-GARCH & 9{,}44 & 9{,}06 & 8{,}42 & 8{,}42 & \textbf{8{,}05} \\
+Black-Scholes (GBM) & 5{,}51 & \textbf{5{,}02} & 5{,}21 & 5{,}10 & 6{,}13 \\
+\bottomrule
+\end{tabular}
+\caption{CVaR 95\,\% (\euro) des stratégies réglées dans Heston, testées dans d'autres marchés.}\label{tab:rob}
+\end{table}
+
+\begin{figure}[h]\centering
+\includegraphics[width=\textwidth]{../figures/12_robustesse.png}
+\caption{Robustesse des stratégies hors du marché d'entraînement.}\label{fig:rob}
+\end{figure}
+
+Dans les marchés avec frictions (sauts, GJR-GARCH), les stratégies optimisées gardent leur avance et le deep hedging
+reste le meilleur. Dans le monde idéal de Black-Scholes, en revanche, le réseau fait moins bien que le delta CRR
+($6{,}13$\,\euro{} contre $5{,}51$\,\euro) : il a appris à se protéger contre l'effet de levier de Heston,
+protection inutile et coûteuse quand la volatilité est constante. C'est la limite principale du deep hedging : sa
+qualité dépend du réalisme du marché d'entraînement. La parade naturelle est d'entraîner sur un mélange de modèles ou
+sur des trajectoires estimées sur données réelles.
+
+%======================================================================
+\section{Estimer la volatilité : GARCH et GJR-GARCH}
+
+Le prix CRR dépend d'abord de $\sigma$. L'écart-type historique suppose que le passé se répète ; un modèle GARCH prévoit
+la volatilité sur la durée de vie de l'option. Le GJR-GARCH (Glosten, Jagannathan et Runkle, 1993) ajoute l'effet de
+levier :
+\[
+\sigma_t^2 = \omega + (\alpha + \gamma\,\mathbb 1_{\{\varepsilon_{t-1} < 0\}})\,\varepsilon_{t-1}^2 + \beta\,\sigma_{t-1}^2 .
+\]
+Les deux modèles sont estimés par maximum de vraisemblance gaussien ; GARCH(1,1) étant le cas $\gamma = 0$, un test du
+rapport de vraisemblance ($LR \sim \chi^2(1)$) tranche. La volatilité à injecter dans CRR est la moyenne de la variance
+prévue sur la vie de l'option, $\mathbb E_t[\sigma^2_{t+h}] = \bar\sigma^2 + \phi^{h-1}(\sigma^2_{t+1} - \bar\sigma^2)$ avec
+$\phi = \alpha + \gamma/2 + \beta$.
+
+Sur la série de démonstration (simulée avec $\alpha = 0{,}02$, $\gamma = 0{,}15$, $\beta = 0{,}88$), l'estimation retrouve
+$\gamma = 0{,}138$ et $\beta = 0{,}905$ ; le test donne $LR = 64{,}5$ ($p < 10^{-10}$) et retient le GJR-GARCH. La
+volatilité prévue sur un an vaut 17{,}59\,\% contre 15{,}39\,\% pour l'écart-type historique, car la volatilité est
+élevée au moment de la prévision. La plateforme accepte un fichier de cours (données anonymisées) et injecte la
+volatilité prévue dans le moteur en un clic.
+
+\begin{figure}[h]\centering
+\includegraphics[width=\textwidth]{../figures/13_gjr_garch.png}
+\caption{Volatilité conditionnelle, courbe d'impact des nouvelles et prévision sur un an.}
+\end{figure}
+
+%======================================================================
+\section{La plateforme logicielle}
+
+\begin{itemize}
+\item \textbf{Package \texttt{crr\_platform}} : \texttt{lattice} (arbres, américain, grecques, volatilité implicite),
+\texttt{replication}, \texttt{convergence}, \texttt{black\_scholes}, \texttt{market} (Heston, Bates, GJR-GARCH, P\&L, CVaR),
+\texttt{hedging}, \texttt{optimize} (grille, PSO, bayésien), \texttt{deep\_hedging}, \texttt{garch}.
+\item \textbf{Tests} : 30 tests \texttt{pytest} (calcul manuel, réplication, parité call-put, convergence, cas de
+Hull, grecques, gradient du réseau, martingalité des simulations, estimation GARCH) exécutés en intégration continue.
+\item \textbf{Application Streamlit} : six onglets (prix et arbre, couverture, convergence, grecques et volatilité
+implicite, monde réel, volatilité GARCH), paramètres libres, export CSV.
+\item \textbf{Reproductibilité} : \texttt{scripts/run\_study.py} régénère tous les chiffres et figures de ce rapport
+(environ 8 minutes) ; deux notebooks exécutés documentent la démarche pas à pas.
+\end{itemize}
+
+%======================================================================
+\section{Limites et perspectives}
+\begin{itemize}
+\item \textbf{Risque de modèle} : toutes les conclusions de la partie couverture reposent sur des marchés simulés. La
+prochaine étape est l'évaluation sur l'historique réel des données anonymisées (backtest de couverture).
+\item \textbf{Deep hedging} : entraîner sur un mélange de marchés (Heston, Bates, GJR-GARCH) pour réduire le
+sur-apprentissage observé dans le monde de Black-Scholes ; ajouter la variance GJR-GARCH filtrée en entrée.
+\item \textbf{Calibration} : calibrer Heston ou SABR sur une surface de volatilité implicite ; c'est là qu'un
+optimiseur global (PSO, optimisation bayésienne, CMA-ES) prend tout son sens.
+\item \textbf{Produits} : options barrières et asiatiques sur arbre, coûts de transaction non linéaires.
+\end{itemize}
+
+%======================================================================
+\section*{Références}
+\small
+\begin{itemize}[leftmargin=12pt]
+\item Black F., Scholes M. (1973). The pricing of options and corporate liabilities. \emph{Journal of Political Economy}.
+\item Buehler H., Gonon L., Teichmann J., Wood B. (2019). Deep hedging. \emph{Quantitative Finance}, 19(8).
+\item Cox J., Ross S., Rubinstein M. (1979). Option pricing: a simplified approach. \emph{Journal of Financial Economics}, 7(3).
+\item Glosten L., Jagannathan R., Runkle D. (1993). On the relation between the expected value and the volatility of the nominal excess return on stocks. \emph{Journal of Finance}, 48(5).
+\item Heston S. (1993). A closed-form solution for options with stochastic volatility. \emph{Review of Financial Studies}, 6(2).
+\item Hull J. \emph{Options, Futures, and Other Derivatives}. Pearson.
+\item Imaki S., Imajo K., Ito K., Minami K., Nakagawa K. (2021). No-transaction band network. arXiv:2103.01775.
+\item Jarrow R., Rudd A. (1983). \emph{Option Pricing}. Irwin.
+\item Jones D., Schonlau M., Welch W. (1998). Efficient global optimization of expensive black-box functions. \emph{Journal of Global Optimization}, 13.
+\item Kennedy J., Eberhart R. (1995). Particle swarm optimization. \emph{Proceedings of ICNN}.
+\item Leisen D., Reimer M. (1996). Binomial models for option valuation -- examining and improving convergence. \emph{Applied Mathematical Finance}, 3.
+\item Leland H. (1985). Option pricing and replication with transaction costs. \emph{Journal of Finance}, 40(5).
+\item Lord R., Koekkoek R., van Dijk D. (2010). A comparison of biased simulation schemes for stochastic volatility models. \emph{Quantitative Finance}, 10(2).
+\item Rockafellar R. T., Uryasev S. (2000). Optimization of conditional value-at-risk. \emph{Journal of Risk}, 2.
+\item Tian Y. (1993). A modified lattice approach to option pricing. \emph{Journal of Futures Markets}, 13.
+\item Whalley A. E., Wilmott P. (1997). An asymptotic analysis of an optimal hedging model for option pricing with transaction costs. \emph{Mathematical Finance}, 7(3).
+\end{itemize}
+
+\end{document}
