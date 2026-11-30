@@ -1,0 +1,472 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{textcomp}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\newcommand{\euro}{\texteuro}
+\definecolor{navy}{HTML}{1F3B73}
+\titleformat{\section}{\large\bfseries\color{navy}}{\thesection.}{0.5em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.5em}{}
+\setlength{\parindent}{0pt}\setlength{\parskip}{5pt}
+\setlist{itemsep=2pt,topsep=3pt}
+\captionsetup{font=small,labelfont=bf}
+\pagestyle{fancy}\fancyhf{}\renewcommand{\headrulewidth}{0pt}
+\fancyfoot[L]{\footnotesize\color{gray}CRR pricing platform -- technical report}
+\fancyfoot[R]{\footnotesize\color{gray}\thepage}
+\sloppy
+
+\begin{document}
+
+\begin{titlepage}
+\vspace*{3cm}
+{\color{gray}\small ESILV \textperiodcentered{} MSc Financial Engineering (Year 1) \textperiodcentered{} PI\textsuperscript{2} project no.\,185}\\[0.6cm]
+{\Huge\bfseries\color{navy} CRR Pricing Platform}\\[0.4cm]
+{\Large Pricing, self-financing replication and optimised hedging under market frictions}\\[1.4cm]
+{\large Dorian PAYET \quad\textperiodcentered\quad William GUERRIN GARNIER}\\[0.2cm]
+{\color{gray}November 2026}\\[2.5cm]
+\begin{minipage}{0.88\textwidth}
+\textbf{Abstract.} This report presents a complete platform for pricing and hedging options with binomial trees.
+The engine implements four lattices (Cox-Ross-Rubinstein, Jarrow-Rudd, Tian, Leisen-Reimer), European and American
+options with dividends, Greeks and implied volatility. It reproduces the hand-computed case study exactly
+(\euro16.4728 with two periods) and replicates the option on every path of the tree with an error of order
+$10^{-14}$. Leisen-Reimer matches the Black-Scholes price to within \euro$4.6 \times 10^{-7}$ for $N = 1{,}001$.
+The hedge is then tested in realistic simulated markets (Heston, Bates, GJR-GARCH) with transaction costs: the
+average loss in the worst 5\,\% of scenarios (CVaR) reaches \euro8.81. A no-transaction band strategy tuned
+by Bayesian optimisation reduces it by 19\,\%, and a deep hedging network by 22\,\%. Over 20 runs with
+the same budget, Bayesian optimisation reaches the optimum in 100\,\% of cases in 11.8 evaluations on average,
+versus 75\,\% and 32.3 evaluations for particle swarm optimisation (PSO). The code (Python package,
+30 automated tests, Streamlit application, executed notebooks) is fully reproducible.
+\end{minipage}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+%======================================================================
+\section{Objectives and approach}
+
+PI\textsuperscript{2} project no.\,185 asks for a pricing platform built on the Cox, Ross and Rubinstein (1979) model:
+price a European call in a binomial tree, build the self-financing hedge that replicates it, show convergence to
+Black-Scholes, connect the engine to a user interface, and study the limits of the model's assumptions. The work is
+organised in three parts.
+
+\begin{enumerate}
+\item \textbf{Inside the model} (sections 2 to 5): a pricing engine for any number of periods, checked against the
+hand calculation; path-by-path self-financing replication; convergence to Black-Scholes and accelerated lattices;
+extensions (Greeks, implied volatility, American options, dividends).
+\item \textbf{In the real world} (sections 6 to 9): the CRR hedge is applied in simulated markets that violate the
+model's assumptions; the residual risk is measured, then reduced by optimisation (grid search, PSO, Bayesian
+optimisation) and by learning (deep hedging), and the robustness of the strategies is tested.
+\item \textbf{Volatility estimation} (section 10) and \textbf{the software platform} (section 11).
+\end{enumerate}
+
+%======================================================================
+\section{The Cox-Ross-Rubinstein binomial model}
+
+\subsection{Building the tree}
+The maturity $T$ is split into $N$ periods of length $\Delta t = T/N$. Each period, the stock price is multiplied by $u$
+(up move) or $d$ (down move); node $(i, j)$, reached after $j$ up moves in $i$ periods, carries the price
+$S_{i,j} = S_0\,u^{j}d^{\,i-j}$. CRR sets
+\[
+u = e^{\sigma\sqrt{\Delta t}}, \qquad d = \frac1u, \qquad p = \frac{e^{(r-q)\Delta t} - d}{u-d},
+\]
+where $p$ is the risk-neutral probability of an up move and $q$ the continuous dividend yield. No-arbitrage requires
+$d < e^{(r-q)\Delta t} < u$; the engine checks this condition and refuses to price otherwise.
+
+\subsection{Backward induction}
+At maturity the value is the payoff, $V_{N,j} = \max(S_{N,j} - K, 0)$ for a call. The tree is then rolled back:
+\[
+V_{i,j} = e^{-r\Delta t}\left[p\,V_{i+1,j+1} + (1-p)\,V_{i+1,j}\right].
+\]
+The price is $V_{0,0}$. The implementation keeps a single row of the tree in memory ($O(N)$); a vectorised closed form
+(binomial sum) is used in the simulations, where price and delta are evaluated on tens of thousands of stock prices
+at once.
+
+\subsection{Case study and verification}
+The case study is a European call on a non-dividend-paying stock: $S_0 = 100$, $K = 95$, $T = 1$ year, $N = 2$
+half-years, with $\sigma$ and $r$ chosen so that $u = 1.25$, $d = 0.80$ and $e^{r\Delta t} = 1.02$, hence $p = 22/45$.
+The program reproduces every value of the hand calculation, including intermediate nodes (table~\ref{tab:hand},
+figure~\ref{fig:tree}).
+
+\begin{table}[h]\centering\small
+\begin{tabular}{lccc}\toprule
+Node & Hand calculation (exact fraction) & Program & Difference \\\midrule
+Root & $3{,}470{,}500 / 210{,}681$ & 16.472772 & $< 10^{-14}$ \\
+After an up move & $1{,}625 / 51$ & 31.862745 & $< 10^{-14}$ \\
+After a down move & $1{,}100 / 459$ & 2.396514 & $< 10^{-14}$ \\
+Maturity (UU, UD, DD) & $61.25$; $5$; $0$ & $61.25$; $5$; $0$ & $0$ \\\bottomrule
+\end{tabular}
+\caption{Engine versus hand calculation (automated test \texttt{test\_hand\_calculation\_two\_periods}).}
+\label{tab:hand}
+\end{table}
+
+\begin{figure}[h]\centering
+\includegraphics[width=0.62\textwidth]{../figures/en/01_tree_N2.png}
+\caption{Two-period tree: stock price $S$, call value $C$ and delta $\Delta$ at each node.}
+\label{fig:tree}
+\end{figure}
+
+%======================================================================
+\section{Self-financing replication}
+
+The call seller receives the premium and builds a portfolio of $\Delta_{i,j}$ shares and an amount $B_{i,j}$ in the
+bank account:
+\[
+\Delta_{i,j} = e^{-q\Delta t}\,\frac{V_{i+1,j+1} - V_{i+1,j}}{S_{i+1,j+1} - S_{i+1,j}}, \qquad B_{i,j} = V_{i,j} - \Delta_{i,j}S_{i,j}.
+\]
+Between two dates the account accrues at the risk-free rate and dividends are reinvested in shares. At each date the
+seller adjusts the number of shares and funds the trade through the account: the strategy is
+\textbf{self-financing},
+\[
+\Delta_i\,e^{q\Delta t}S_{i+1} + e^{r\Delta t}B_i = \Delta_{i+1}S_{i+1} + B_{i+1},
+\]
+and at maturity the portfolio is worth exactly the amount owed. In the case study, the seller buys 0.6548 share and
+borrows \euro49.01; after an up move he tops up to one full share, after a down move he sells shares and repays
+part of the loan. The \texttt{replication} module replays all $2^N$ paths and checks portfolio = option at every
+node: the maximum error is $1.4 \times 10^{-14}$ for $N = 2$ and stays below $10^{-12}$ for $N = 8$ (256 paths), for calls and
+puts, with or without dividends.
+
+\begin{figure}[h]\centering
+\includegraphics[width=\textwidth]{../figures/en/02_replication.png}
+\caption{Hedge portfolio along the four paths (U = up, D = down): the portfolio value (black dots) matches the
+option value (squares) at every date.}
+\end{figure}
+
+\textbf{Interpretation.} The option price is the cost of manufacturing its hedge: the seller does not bet on the
+direction of the market. The probability $p$ is not a forecast; it is the unique weighting consistent with
+no-arbitrage.
+
+%======================================================================
+\section{Convergence to Black-Scholes and accelerated lattices}
+
+As $N \to \infty$, the CRR price converges to the Black-Scholes-Merton price,
+\[
+C^{BS} = S_0e^{-qT}\mathcal N(d_1) - Ke^{-rT}\mathcal N(d_2), \qquad
+d_{1,2} = \frac{\ln(S_0/K) + (r - q \pm \sigma^2/2)T}{\sigma\sqrt T},
+\]
+and the initial delta to $e^{-qT}\mathcal N(d_1)$. For the case study, $C^{BS} = $ \euro16.8269 and
+$\mathcal N(d_1) = 0.6721$. The CRR error decays as $1/N$ but oscillates, because the position of $K$ relative to
+the terminal nodes changes with $N$. Three variants are implemented and compared:
+
+\begin{itemize}
+\item \textbf{Jarrow-Rudd (1983)}: the drift is put into the factors, $u, d = e^{(r - q - \sigma^2/2)\Delta t \pm \sigma\sqrt{\Delta t}}$;
+\item \textbf{Tian (1993)}: $u$ and $d$ match the first three moments of the lognormal distribution;
+\item \textbf{Leisen-Reimer (1996)}: probabilities come from a Peizer-Pratt inversion of $d_1$ and $d_2$, which
+centres the tree on $K$ and gives an error in $1/N^2$ without oscillation ($N$ odd).
+\end{itemize}
+
+\begin{figure}[h]\centering
+\includegraphics[width=\textwidth]{../figures/en/03_convergence_methods.png}
+\caption{Price and delta error versus Black-Scholes, log-log scale.}
+\end{figure}
+
+\begin{table}[h]\centering\small
+\begin{tabular}{lcccc}\toprule
+& CRR & Jarrow-Rudd & Tian & Leisen-Reimer \\\midrule
+$|$price $-$ BS$|$ at $N \approx 1{,}000$ (\euro) & $2.7 \times 10^{-3}$ & $1.6 \times 10^{-3}$ & $2.0 \times 10^{-3}$ & $4.6 \times 10^{-7}$ \\\bottomrule
+\end{tabular}
+\caption{Price error at $N \approx 1{,}000$. Richardson extrapolation applied to Leisen-Reimer ($N = 101$ and $203$)
+brings the error down to \euro$1.3 \times 10^{-7}$.}
+\end{table}
+
+\begin{figure}[h]\centering
+\includegraphics[width=\textwidth]{../figures/en/04_price_delta_vs_N.png}
+\caption{Price and initial delta versus $N$: CRR oscillates around Black-Scholes, Leisen-Reimer converges smoothly.}
+\end{figure}
+
+%======================================================================
+\section{Engine extensions}
+
+\subsection{Greeks}
+Delta, gamma and theta are read from the first nodes of the tree with no extra computation; vega and rho are obtained
+by central finite differences. With Leisen-Reimer and $N = 1{,}001$, the Greeks match the Black-Scholes closed forms
+(table~\ref{tab:greeks}).
+
+\begin{table}[h]\centering\small
+\begin{tabular}{lcccccc}\toprule
+& Price & Delta & Gamma & Theta (yr) & Vega (1 pt) & Rho (1 pt) \\\midrule
+LR tree & 16.8269 & 0.6721 & 0.01145 & -7.6949 & 0.3612 & 0.5039 \\
+Black-Scholes & 16.8269 & 0.6721 & 0.01145 & -7.6949 & 0.3612 & 0.5039 \\\bottomrule
+\end{tabular}
+\caption{Greeks of the case-study call.}\label{tab:greeks}
+\end{table}
+
+\subsection{Implied volatility}
+The implied volatility is the $\sigma$ that makes the tree price match an observed price; it is found with Brent's
+method. For a market price of \euro17.50, we obtain $\sigma^{imp} = 33.42$\,\%. This is the simplest
+calibration problem: with a single unknown, a root-finding method is enough.
+
+\subsection{American options}
+At each node, the value becomes $\max(\text{payoff}, \text{continuation value})$. The engine reproduces Hull's
+benchmark example (American put, $S = K = 50$, $r = 10\,\%$, $\sigma = 40\,\%$, 5 months): 4.49 with 5 periods and
+4.284 in the limit. For an at-the-money put ($S = K = 100$, $\sigma = 25\,\%$, $r = 5\,\%$), the early-exercise premium
+is \euro0.515; figure~\ref{fig:amer} shows the exercise boundary.
+
+\begin{figure}[h]\centering
+\includegraphics[width=\textwidth]{../figures/en/05_american_put.png}
+\caption{American put: early-exercise boundary and comparison with the European put.}\label{fig:amer}
+\end{figure}
+
+%======================================================================
+\section{Hedging in a realistic market}
+
+\subsection{Why the perfect hedge is no longer perfect}
+Exact replication relies on three assumptions: constant volatility, continuous rebalancing and no trading costs. To
+measure what is left, the market is simulated with three dynamics that violate these assumptions, all under the
+risk-neutral measure:
+\begin{itemize}
+\item \textbf{Heston (1993)}: $dS_t/S_t = (r-q)dt + \sqrt{v_t}\,dW_t^S$, $dv_t = \kappa(\theta - v_t)dt + \xi\sqrt{v_t}\,dW_t^v$,
+$d\langle W^S, W^v\rangle_t = \rho\,dt$, with $\kappa = 2$, $\sqrt\theta = \sigma$, $\xi = 0.5$, $\rho = -0.7$
+(full-truncation Euler scheme of Lord et al., 2010);
+\item \textbf{Bates}: Heston with lognormal jumps (one per year on average, $-8\,\%$ on average);
+\item \textbf{GJR-GARCH}: daily returns with asymmetric conditional volatility (section 10).
+\end{itemize}
+The seller hedges the call with the CRR delta, rebalances weekly ($N = 52$) and pays 0.5\,\% of the traded amount.
+
+\subsection{Measuring risk}
+The seller's discounted P\&L is
+\begin{align*}
+\text{P\&L} = C_0 &+ \sum_{t=0}^{N-1}\delta_t\left(e^{q\Delta t}\tilde S_{t+1} - \tilde S_t\right) \\
+&- c\sum_{t=0}^{N}\left|\delta_t - e^{q\Delta t}\delta_{t-1}\right|\tilde S_t - e^{-rT}(S_T - K)^+ ,
+\end{align*}
+with $\tilde S_t = e^{-rt}S_t$. Risk is measured by the \textbf{95\,\% CVaR}, the average loss in the worst 5\,\% of
+scenarios (Rockafellar and Uryasev, 2000), which is more relevant than the standard deviation for an option seller
+exposed to crashes.
+
+\begin{figure}[h]\centering
+\includegraphics[width=0.9\textwidth]{../figures/en/06_pnl_heston.png}
+\caption{P\&L of the CRR delta hedge in a Heston market (50{,}000 test paths).}
+\end{figure}
+
+Without costs, stochastic volatility alone leaves a CVaR of \euro6.58; with 0.5\,\% costs it rises to
+\euro8.81 and the probability of a loss to 69\,\%. Figure~\ref{fig:freq} shows the fundamental
+trade-off of discrete hedging: rebalancing more often reduces model error but multiplies costs. With 0.5\,\% costs, the
+CVaR is lowest around weekly rebalancing and rises beyond.
+
+\begin{figure}[h]\centering
+\includegraphics[width=0.7\textwidth]{../figures/en/07_frequency_costs.png}
+\caption{CVaR of the CRR delta hedge by rebalancing frequency and cost level.}\label{fig:freq}
+\end{figure}
+
+%======================================================================
+\section{Optimising the hedge}
+
+\subsection{A two-parameter strategy}
+The CRR logic is kept but given two parameters:
+\[
+\delta_t = \min\!\Big(\max\big(e^{q\Delta t}\delta_{t-1},\ \Delta^{CRR}_t(\sigma_h) - h\big),\ \Delta^{CRR}_t(\sigma_h) + h\Big).
+\]
+$\sigma_h$ is the volatility used to compute the delta: Leland (1985) shows that with trading costs one should hedge
+with an inflated volatility, $\sigma_L = \sigma\sqrt{1 + \sqrt{2/\pi}\,k/(\sigma\sqrt{\Delta t})}$ (here 34.3\,\%).
+$h$ is the half-width of a no-transaction band around the delta (Whalley and Wilmott, 1997): the position is only
+rebalanced when it leaves the band, and only back to its edge. The problem is
+\[
+(\sigma_h^\star, h^\star) = \arg\min\ J(\sigma_h, h) = \text{CVaR}_{95}\big(\text{P\&L}(\sigma_h, h)\big),
+\]
+estimated on 4{,}000 fixed paths (common random numbers). $J$ has no analytical gradient: it calls for a black-box
+optimiser, and each evaluation is a full simulation.
+
+\subsection{Three optimisers with the same budget}
+\begin{itemize}
+\item \textbf{Grid search}: 336 evaluations, used as reference; optimum $\sigma_h = 43.9$\,\%, $h = 0.010$,
+CVaR \euro6.963.
+\item \textbf{PSO} (Kennedy and Eberhart, 1995): 10 particles pulled towards their own best position and the swarm's,
+$v \leftarrow \omega v + c_1r_1(p - x) + c_2r_2(g - x)$; the method used by last year's group.
+\item \textbf{Bayesian optimisation}: a Gaussian process (Matérn 5/2 kernel plus white noise) models $J$ from all past
+evaluations; the next point maximises the expected improvement
+$\text{EI}(\theta) = (J^\star - \mu(\theta) - \xi)\,\mathcal N(z) + s(\theta)\,\varphi(z)$ (Jones et al., 1998).
+\item \textbf{Random search}: naive baseline.
+\end{itemize}
+Each method gets 60 evaluations and is run with 20 seeds. The settings found are then evaluated on 50{,}000 unseen
+test paths.
+
+\begin{figure}[h]\centering
+\includegraphics[width=\textwidth]{../figures/en/08_optimisation_landscape.png}
+\caption{Objective landscape and points evaluated by PSO and by Bayesian optimisation (seed 0).}
+\end{figure}
+
+\begin{table}[h]\centering\small
+\begin{tabular}{lcccc}\toprule
+& Success rate & Evaluations needed & Mean test CVaR & Std across seeds \\\midrule
+Random & 35\,\% & 28.3 & \euro7.207 & \euro0.060 \\
+PSO & 75\,\% & 32.3 & \euro7.171 & \euro0.026 \\
+Bayesian & \textbf{100\,\%} & \textbf{11.8} & \textbf{\euro7.161} & \textbf{\euro0.0009} \\\bottomrule
+\end{tabular}
+\caption{Benchmark over 20 seeds, budget of 60 evaluations. Success: best value within \euro0.02 of the grid optimum;
+evaluations: average number of evaluations needed to get there.}
+\end{table}
+
+\begin{figure}[h]\centering
+\includegraphics[width=\textwidth]{../figures/en/09_optimiser_benchmark.png}
+\caption{Left: best CVaR found versus number of evaluations (median and 10--90\,\% band). Right: out-of-sample CVaR of
+the settings found.}
+\end{figure}
+
+\textbf{Conclusion on PSO.} The problem has only two dimensions and a smooth landscape: PSO converges, but it spends
+evaluations without a global memory of the landscape and its result depends on the seed. Bayesian optimisation uses
+every past evaluation and becomes the right tool as soon as each evaluation is expensive. Both agree on the optimal
+settings: hedge with $\sigma_h \approx 43\,\%$ (well above $\sigma$ and even $\sigma_L$, because Heston's negative
+correlation makes volatility spike in crashes) and a narrow band.
+
+%======================================================================
+\section{Deep hedging}
+
+\subsection{Principle}
+The two settings above are the same for every date and every market state. Deep hedging (Buehler, Gonon, Teichmann
+and Wood, 2019) replaces the rule with a neural network trained directly to minimise the risk of the P\&L. We use the
+no-transaction band architecture of Imaki et al. (2021), which follows the optimal Whalley-Wilmott structure:
+\begin{gather*}
+(a_t, b_t, c_t) = \text{MLP}_\phi(x_t), \qquad \delta_t = \min\big(\max(\delta_{t-1}, L_t),\, U_t\big), \\
+L_t = \Delta_t^{CRR} + a_t - \text{softplus}(b_t), \qquad U_t = \Delta_t^{CRR} + a_t + \text{softplus}(c_t).
+\end{gather*}
+The observed state $x_t$ contains elapsed time, moneyness, the CRR delta and a recent realised volatility
+(exponential moving average). The network (4 $\to$ 32 $\to$ 32 $\to$ 3, tanh) minimises the Rockafellar-Uryasev form
+of the CVaR, $\min_{\phi, w}\ w + \frac{1}{0.05\,M}\sum_m(-\text{P\&L}_m - w)^+$, with Adam on 20{,}000 paths. The
+gradient is computed exactly by backpropagation through the 52 dates (each position depends on the previous one); it is
+written in numpy and checked against finite differences in the tests. Training takes about 3 minutes on a laptop.
+
+\begin{figure}[h]\centering
+\includegraphics[width=\textwidth]{../figures/en/10_deep_hedging.png}
+\caption{Training curve and learned band around the CRR delta, mid-life and close to maturity.}
+\end{figure}
+
+The network holds more shares than the CRR delta when the price is low and fewer when it is high: its rule is
+\emph{flatter}, like a delta computed with a higher volatility. It thus rediscovers the effect found by the optimisers,
+but adapts it to the market state, and it smooths the delta's step near maturity, where rebalancing is most costly.
+
+\subsection{Out-of-sample comparison}
+
+\begin{table}[h]\centering\footnotesize
+\begin{tabular}{lcccccc}\toprule
+Strategy & CVaR 95\,\% & VaR 95\,\% & Mean P\&L & Std & Costs paid & CVaR gain \\\midrule
+CRR delta & 8.81 & 6.49 & $-$1.46 & 2.75 & 1.66 & --- \\
+Leland & 8.27 & 6.14 & $-$1.42 & 2.68 & 1.63 & $-6.2$\,\% \\
+Optimised band (PSO) & 7.15 & 5.72 & $-$1.03 & 2.88 & 1.24 & $-18.8$\,\% \\
+Optimised band (Bayesian) & 7.16 & 5.72 & $-$1.07 & 2.85 & 1.27 & $-18.7$\,\% \\
+Deep hedging & 6.85 & 5.45 & $-$1.00 & 3.02 & 1.20 & $-22.3$\,\% \\
+\bottomrule
+\end{tabular}
+\caption{Heston market, 0.5\,\% costs, weekly rebalancing, 50{,}000 test paths (amounts in \euro).}
+\end{table}
+
+\begin{figure}[h]\centering
+\includegraphics[width=\textwidth]{../figures/en/11_strategy_comparison.png}
+\caption{P\&L distribution and CVaR of the strategies.}
+\end{figure}
+
+%======================================================================
+\section{Robustness}
+
+A strategy tuned in one model can overfit that model. The strategies are therefore frozen and applied in markets they
+have never seen (table~\ref{tab:rob}, figure~\ref{fig:rob}).
+
+\begin{table}[h]\centering\small
+\begin{tabular}{lccccc}\toprule
+Market & CRR delta & Leland & Band (PSO) & Band (Bayesian) & Deep hedging \\\midrule
+Heston (training) & 8.81 & 8.27 & 7.15 & 7.16 & \textbf{6.85} \\
+Bates (Heston + jumps) & 10.22 & 9.62 & 8.14 & 8.16 & \textbf{7.80} \\
+GJR-GARCH & 9.44 & 9.06 & 8.42 & 8.42 & \textbf{8.05} \\
+Black-Scholes (GBM) & 5.51 & \textbf{5.02} & 5.21 & 5.10 & 6.13 \\
+\bottomrule
+\end{tabular}
+\caption{95\,\% CVaR (\euro) of strategies tuned under Heston, tested in other markets.}\label{tab:rob}
+\end{table}
+
+\begin{figure}[h]\centering
+\includegraphics[width=\textwidth]{../figures/en/12_robustness.png}
+\caption{Robustness of the strategies outside the training market.}\label{fig:rob}
+\end{figure}
+
+In markets with frictions (jumps, GJR-GARCH), the optimised strategies keep their edge and deep hedging remains the
+best. In the idealised Black-Scholes world, however, the network does worse than the CRR delta (\euro6.13 versus
+\euro5.51): it has learned to protect against Heston's leverage effect, a protection that is useless and costly
+when volatility is constant. This is the main limitation of deep hedging: its quality depends on how realistic the
+training market is. The natural remedy is to train on a mixture of models or on paths estimated from real data.
+
+%======================================================================
+\section{Estimating volatility: GARCH and GJR-GARCH}
+
+The CRR price depends first of all on $\sigma$. The historical standard deviation assumes the past repeats itself; a
+GARCH model forecasts volatility over the life of the option. GJR-GARCH (Glosten, Jagannathan and Runkle, 1993) adds
+the leverage effect:
+\[
+\sigma_t^2 = \omega + (\alpha + \gamma\,\mathbb 1_{\{\varepsilon_{t-1} < 0\}})\,\varepsilon_{t-1}^2 + \beta\,\sigma_{t-1}^2 .
+\]
+Both models are estimated by Gaussian maximum likelihood; since GARCH(1,1) is the special case $\gamma = 0$, a
+likelihood-ratio test ($LR \sim \chi^2(1)$) decides between them. The volatility fed into CRR is the average of the
+forecast variance over the option's life, $\mathbb E_t[\sigma^2_{t+h}] = \bar\sigma^2 + \phi^{h-1}(\sigma^2_{t+1} - \bar\sigma^2)$
+with $\phi = \alpha + \gamma/2 + \beta$.
+
+On the demonstration series (simulated with $\alpha = 0.02$, $\gamma = 0.15$, $\beta = 0.88$), the estimation recovers
+$\gamma = 0.138$ and $\beta = 0.905$; the test gives $LR = 64.5$ ($p < 10^{-10}$) and selects GJR-GARCH. The
+one-year forecast volatility is 17.59\,\% versus 15.39\,\% for the historical standard deviation, because
+volatility is high at the time of the forecast. The platform accepts a price file (anonymised data) and injects the
+forecast volatility into the engine in one click.
+
+\begin{figure}[h]\centering
+\includegraphics[width=\textwidth]{../figures/en/13_gjr_garch.png}
+\caption{Conditional volatility, news impact curve and one-year forecast.}
+\end{figure}
+
+%======================================================================
+\section{The software platform}
+
+\begin{itemize}
+\item \textbf{Package \texttt{crr\_platform}}: \texttt{lattice} (trees, American options, Greeks, implied volatility),
+\texttt{replication}, \texttt{convergence}, \texttt{black\_scholes}, \texttt{market} (Heston, Bates, GJR-GARCH, P\&L,
+CVaR), \texttt{hedging}, \texttt{optimize} (grid, PSO, Bayesian), \texttt{deep\_hedging}, \texttt{garch}.
+\item \textbf{Tests}: 30 \texttt{pytest} tests (hand calculation, replication, put-call parity, convergence,
+Hull's benchmark, Greeks, network gradient, martingale property of the simulations, GARCH estimation), run in
+continuous integration.
+\item \textbf{Streamlit application}: six tabs (price and tree, replication, convergence, Greeks and implied
+volatility, real-world hedging, GARCH volatility), free parameters, CSV export.
+\item \textbf{Reproducibility}: \texttt{scripts/run\_study\_en.py} regenerates every number and figure in this report
+(about 8 minutes); two executed notebooks document the approach step by step.
+\end{itemize}
+
+%======================================================================
+\section{Limitations and next steps}
+\begin{itemize}
+\item \textbf{Model risk}: all hedging conclusions rest on simulated markets. The next step is a hedging backtest on
+the real history of the anonymised data.
+\item \textbf{Deep hedging}: train on a mixture of markets (Heston, Bates, GJR-GARCH) to reduce the overfitting
+observed under Black-Scholes; feed the filtered GJR-GARCH variance into the network.
+\item \textbf{Calibration}: calibrate Heston or SABR to an implied volatility surface; this is where a global optimiser
+(PSO, Bayesian optimisation, CMA-ES) is truly needed.
+\item \textbf{Products}: barrier and Asian options on trees, non-linear transaction costs.
+\end{itemize}
+
+%======================================================================
+\section*{References}
+\small
+\begin{itemize}[leftmargin=12pt]
+\item Black F., Scholes M. (1973). The pricing of options and corporate liabilities. \emph{Journal of Political Economy}.
+\item Buehler H., Gonon L., Teichmann J., Wood B. (2019). Deep hedging. \emph{Quantitative Finance}, 19(8).
+\item Cox J., Ross S., Rubinstein M. (1979). Option pricing: a simplified approach. \emph{Journal of Financial Economics}, 7(3).
+\item Glosten L., Jagannathan R., Runkle D. (1993). On the relation between the expected value and the volatility of the nominal excess return on stocks. \emph{Journal of Finance}, 48(5).
+\item Heston S. (1993). A closed-form solution for options with stochastic volatility. \emph{Review of Financial Studies}, 6(2).
+\item Hull J. \emph{Options, Futures, and Other Derivatives}. Pearson.
+\item Imaki S., Imajo K., Ito K., Minami K., Nakagawa K. (2021). No-transaction band network. arXiv:2103.01775.
+\item Jarrow R., Rudd A. (1983). \emph{Option Pricing}. Irwin.
+\item Jones D., Schonlau M., Welch W. (1998). Efficient global optimization of expensive black-box functions. \emph{Journal of Global Optimization}, 13.
+\item Kennedy J., Eberhart R. (1995). Particle swarm optimization. \emph{Proceedings of ICNN}.
+\item Leisen D., Reimer M. (1996). Binomial models for option valuation -- examining and improving convergence. \emph{Applied Mathematical Finance}, 3.
+\item Leland H. (1985). Option pricing and replication with transaction costs. \emph{Journal of Finance}, 40(5).
+\item Lord R., Koekkoek R., van Dijk D. (2010). A comparison of biased simulation schemes for stochastic volatility models. \emph{Quantitative Finance}, 10(2).
+\item Rockafellar R. T., Uryasev S. (2000). Optimization of conditional value-at-risk. \emph{Journal of Risk}, 2.
+\item Tian Y. (1993). A modified lattice approach to option pricing. \emph{Journal of Futures Markets}, 13.
+\item Whalley A. E., Wilmott P. (1997). An asymptotic analysis of an optimal hedging model for option pricing with transaction costs. \emph{Mathematical Finance}, 7(3).
+\end{itemize}
+
+\end{document}

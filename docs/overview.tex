@@ -1,0 +1,435 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,calc,fit,backgrounds}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.16}
+\usepgfplotslibrary{fillbetween,groupplots}
+\usepackage{booktabs}
+\usepackage{textcomp}
+\newcommand{\euro}{\texteuro}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage[most]{tcolorbox}
+\usepackage{hyperref}
+\usepackage{titlesec}
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\sloppy
+
+\definecolor{bleu}{HTML}{2A6FDB}
+\definecolor{rouge}{HTML}{E4572E}
+\definecolor{vert}{HTML}{29A36A}
+\definecolor{violet}{HTML}{8E44AD}
+\definecolor{orange}{HTML}{F2A541}
+\definecolor{gris}{HTML}{6B7280}
+\hypersetup{colorlinks=true,linkcolor=bleu,urlcolor=bleu}
+
+\titleformat{\section}{\Large\bfseries\color{bleu}}{\thesection.}{0.5em}{}
+\titleformat{\subsection}{\large\bfseries}{\thesubsection}{0.5em}{}
+
+\newtcolorbox{idee}[1][]{colback=bleu!5,colframe=bleu,fonttitle=\bfseries,title={#1},arc=2mm,boxrule=0.6pt,left=6pt,right=6pt}
+\newtcolorbox{lecon}{colback=vert!7,colframe=vert,fonttitle=\bfseries,title={Key takeaway},arc=2mm,boxrule=0.6pt,left=6pt,right=6pt}
+\newtcolorbox{attention}{colback=rouge!6,colframe=rouge,fonttitle=\bfseries,title={The problem},arc=2mm,boxrule=0.6pt,left=6pt,right=6pt}
+
+\begin{document}
+
+%======================================================================
+\begin{center}
+{\color{gris}\small ESILV \textperiodcentered{} MSc Financial Engineering (Year 1) \textperiodcentered{} PI\textsuperscript{2} project no.\,185}\\[6pt]
+{\LARGE\bfseries CRR Platform: what we built, in plain words}\\[6pt]
+{\large Pricing an option, hedging it, and making the hedge better}\\[4pt]
+{\color{gris}\small Dorian PAYET \textperiodcentered{} William GUERRIN GARNIER \textperiodcentered{} November 2026}
+\end{center}
+
+\vspace{4pt}
+\begin{idee}[The project in one sentence]
+We price an option with a tree of scenarios, show that the premium is enough to protect yourself perfectly in the
+model's ideal world, then measure how much that protection loses in a realistic world, and improve it with a smarter
+optimiser than PSO and with a neural network, checking that the gains hold in a market it has never seen.
+\end{idee}
+
+%----------------------------------------------------------------------
+\section*{The project at a glance}
+
+\begin{center}
+\begin{tikzpicture}[
+  box/.style={draw,rounded corners=3pt,align=center,minimum height=1.25cm,text width=3.05cm,font=\small,line width=0.6pt},
+  arr/.style={-{Stealth[length=2.5mm]},line width=0.8pt,gris},
+  node distance=0.45cm]
+\node[box,fill=bleu!10,draw=bleu] (a) {\textbf{1. The contract}\\call: right to buy at \euro95};
+\node[box,fill=bleu!10,draw=bleu,right=of a] (b) {\textbf{2. The price}\\tree of scenarios\\$\Rightarrow$ \euro16.47};
+\node[box,fill=bleu!10,draw=bleu,right=of b] (c) {\textbf{3. The hedge}\\protection with\\shares + cash};
+\node[box,fill=bleu!10,draw=bleu,right=of c] (d) {\textbf{4. Convergence}\\finer tree $\to$\\Black-Scholes};
+\node[box,fill=rouge!10,draw=rouge,below=1.1cm of d] (e) {\textbf{5. Real world}\\moving vol, costs\\$\Rightarrow$ losses};
+\node[box,fill=orange!15,draw=orange,left=of e] (f) {\textbf{6. Two dials}\\grid, PSO,\\\textbf{Bayesian}};
+\node[box,fill=violet!12,draw=violet,left=of f] (g) {\textbf{7. Deep hedging}\\a network learns\\the hedge};
+\node[box,fill=vert!12,draw=vert,left=of g] (h) {\textbf{8. GJR-GARCH}\\realistic volatility\\+ crash test};
+\draw[arr] (a)--(b); \draw[arr] (b)--(c); \draw[arr] (c)--(d); \draw[arr] (d)--(e);
+\draw[arr] (e)--(f); \draw[arr] (f)--(g); \draw[arr] (g)--(h);
+\node[font=\footnotesize\itshape,gris,above=2pt of b.north east,xshift=0.3cm] {project parts 1 to 5: the ideal world};
+\node[font=\footnotesize\itshape,gris,below=2pt of f.south east,xshift=0.3cm] {part 7 and our contribution: the real world};
+\end{tikzpicture}
+\end{center}
+
+%======================================================================
+\section{The product: a ``voucher'' on a stock}
+
+A client tells you: \emph{``I want the right to buy this stock at \euro95 in one year, whatever happens.''}
+Today the stock is worth \euro100. You have just sold a \textbf{call}. The client pays for this right upfront: that is
+the \textbf{premium}.
+
+\begin{minipage}{0.52\textwidth}
+\begin{itemize}
+  \item The stock ends at \textbf{\euro150}: the client buys it from you at \euro95, so you owe the difference, \textbf{\euro55}.
+  \item The stock ends at \textbf{\euro80}: the client does nothing, and you owe \textbf{nothing}.
+\end{itemize}
+Two questions drive the whole project:
+\begin{enumerate}
+  \item \textbf{How much should you charge?}
+  \item \textbf{How do you avoid losing money} if the stock soars?
+\end{enumerate}
+\end{minipage}\hfill
+\begin{minipage}{0.44\textwidth}
+\begin{tikzpicture}
+\begin{axis}[width=\linewidth,height=4.6cm,xlabel={stock price in one year (\euro)},ylabel={what you owe (\euro)},
+  xmin=60,xmax=150,ymin=-3,ymax=58,grid=major,grid style={gray!20},tick label style={font=\scriptsize},label style={font=\scriptsize}]
+\addplot[rouge,line width=1.4pt,domain=60:150,samples=200] {max(x-95,0)};
+\draw[dashed,gris] (axis cs:95,-3)--(axis cs:95,58);
+\node[font=\scriptsize,gris,anchor=west] at (axis cs:96,48) {K = \euro95};
+\node[font=\scriptsize,anchor=north west,align=left] at (axis cs:62,30) {below \euro95:\\you owe nothing};
+\end{axis}
+\end{tikzpicture}
+\end{minipage}
+
+%======================================================================
+\section{The price: picturing every possible future}
+
+Nobody knows the future. The \textbf{CRR} model (Cox, Ross and Rubinstein) simplifies to the extreme: at each step,
+the stock can only \textbf{go up 25\,\%} or \textbf{go down 20\,\%}. Over two steps (two half-years), this gives a small
+tree of scenarios.
+
+\begin{center}
+\begin{tikzpicture}[
+  n/.style={draw,rounded corners=3pt,align=center,font=\small,fill=white,minimum width=2.5cm,line width=0.6pt},
+  e/.style={gris,line width=0.7pt}]
+\node[n,draw=bleu] (s0) at (0,0) {\textbf{Today}\\stock \euro100\\call \textbf{\euro16.47}};
+\node[n,draw=bleu] (u)  at (4.6,1.7) {stock \euro125\\call \euro31.86};
+\node[n,draw=bleu] (d)  at (4.6,-1.7) {stock \euro80\\call \euro2.40};
+\node[n,draw=vert] (uu) at (9.4,3.1) {stock \euro156.25\\you owe \textbf{\euro61.25}};
+\node[n,draw=vert] (ud) at (9.4,0) {stock \euro100\\you owe \textbf{\euro5}};
+\node[n,draw=vert] (dd) at (9.4,-3.1) {stock \euro64\\you owe \textbf{\euro0}};
+\draw[e] (s0)--node[above,sloped,font=\scriptsize]{up} (u); \draw[e] (s0)--node[below,sloped,font=\scriptsize]{down} (d);
+\draw[e] (u)--(uu); \draw[e] (u)--(ud); \draw[e] (d)--(ud); \draw[e] (d)--(dd);
+\node[font=\footnotesize,gris] at (0,-3.6) {t = 0};
+\node[font=\footnotesize,gris] at (4.6,-3.6) {6 months};
+\node[font=\footnotesize,gris] at (9.4,-4.2) {1 year};
+\draw[-{Stealth},line width=1.2pt,rouge] (11.6,2.6) to[bend left=12] node[right,font=\footnotesize,align=left,text width=2.6cm]
+  {\textbf{we work backwards}, from the end to today} (11.6,-2.6);
+\end{tikzpicture}
+\end{center}
+
+\textbf{How we get \euro16.47:}
+\begin{enumerate}
+  \item At the end, we know exactly what we owe in each scenario (\euro61.25, \euro5 or \euro0).
+  \item We \textbf{roll the tree back}: at each fork, we take a weighted average of the two possible outcomes, then
+        discount it a little, because money in the bank earns interest in the meantime.
+  \item Back at the start, we get the fair price. The code does the same with 2, 50 or 5,000 steps.
+\end{enumerate}
+
+\begin{idee}[And where does volatility come in?]
+It only says \textbf{how much the stock can move} at each step. A very volatile stock creates extreme scenarios, hence
+more risk, hence a more expensive option. The ``weights'' in the average are not the real odds of going up: they are
+the weights that rule out making money without risk.
+\end{idee}
+
+%======================================================================
+\section{The hedge: the heart of the project}
+
+You have collected \euro16.47. If the stock rallies, you will have to pay a lot. The brilliant idea behind CRR:
+\textbf{with this \euro16.47, you can build a portfolio that will pay exactly what you owe, whatever the scenario.}
+
+\begin{center}
+\begin{tikzpicture}[
+  n/.style={draw,rounded corners=3pt,align=left,font=\small,fill=white,text width=3.9cm,line width=0.6pt},
+  e/.style={gris,line width=0.7pt,-{Stealth[length=2mm]}}]
+\node[n,draw=bleu] (s0) at (0,0) {\textbf{Start} (stock \euro100)\\
+  $\bullet$ you receive \euro16.47\\$\bullet$ you buy \textbf{0.65 share}\\$\bullet$ you \textbf{borrow} \euro49.01};
+\node[n,draw=vert] (u) at (6.3,1.65) {\textbf{After an up move} (\euro125)\\
+  $\bullet$ more risk $\Rightarrow$ you \textbf{buy}\\\phantom{$\bullet$ }0.35 more share (borrowed)\\$\bullet$ you hold \textbf{1 share}};
+\node[n,draw=rouge] (d) at (6.3,-1.65) {\textbf{After a down move} (\euro80)\\
+  $\bullet$ less risk $\Rightarrow$ you \textbf{sell}\\\phantom{$\bullet$ }0.52 share\\$\bullet$ you repay \euro41.27};
+\node[n,draw=gris,text width=3.4cm] (f) at (12,0) {\textbf{At maturity}\\in all 4 scenarios:\\what you hold\\$=$ what you owe\\\textbf{gap = \euro0.00}};
+\draw[e] (s0)--(u); \draw[e] (s0)--(d); \draw[e] (u)--(f); \draw[e] (d)--(f);
+\end{tikzpicture}
+\end{center}
+
+\begin{itemize}
+  \item The number of shares to hold is called the \textbf{delta} (0.65 at the start).
+  \item \textbf{Self-financing} means you never put in money of your own: you only swap shares for cash, and you
+        borrow from or repay the bank.
+\end{itemize}
+
+\begin{lecon}
+The price of the option is \textbf{what it costs to manufacture the protection}. The seller does not bet on the market
+going up or down: he hedges. This is exactly what banks do on their options desks.
+\end{lecon}
+
+%======================================================================
+\section{Convergence to Black-Scholes}
+
+Two steps is crude. With 50, 500 or 5,000 smaller steps, the tree gets finer and finer and looks like the real world,
+where prices move continuously. The price and the delta then settle on those of \textbf{Black-Scholes}, the famous
+continuous-time formula. \textbf{CRR is the ``staircase'' version of Black-Scholes: the smaller the steps, the more the
+staircase looks like a slope.}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{groupplot}[group style={group size=2 by 1,horizontal sep=1.6cm},width=0.47\textwidth,height=5cm,
+  xlabel={number of steps N},grid=major,grid style={gray!20},tick label style={font=\scriptsize},label style={font=\scriptsize},
+  title style={font=\small\bfseries},legend style={font=\scriptsize,draw=none,fill=white,fill opacity=0.9,text opacity=1,at={(0.97,0.97)},anchor=north east}]
+\nextgroupplot[title={Call price (BS = \euro16.83)},ylabel={\euro},ymin=16.4,ymax=17.8]
+\addplot[bleu,line width=0.7pt] coordinates {(2,16.4728) (3,17.6736) (4,16.8344) (5,17.2704) (6,16.9229) (7,17.0981) (8,16.9514) (9,17.0027) (10,16.9601) (11,16.9422) (12,16.9608) (13,16.9004) (14,16.9579) (15,16.8699) (16,16.9534) (17,16.8465) (18,16.9483) (19,16.8281) (20,16.9428) (21,16.8132) (22,16.9374) (23,16.8009) (24,16.9321) (25,16.7906) (26,16.9270) (27,16.7818) (28,16.9221) (29,16.7743) (30,16.9174) (31,16.7677) (32,16.9129) (33,16.7619) (34,16.9086) (35,16.7568) (36,16.9045) (37,16.7522) (38,16.9006) (39,16.7569) (40,16.8969) (41,16.7670) (42,16.8934) (43,16.7759) (44,16.8900) (45,16.7837) (46,16.8868) (47,16.7906) (48,16.8837) (49,16.7968) (50,16.8808) (51,16.8023) (52,16.8780) (53,16.8071) (54,16.8752) (55,16.8115) (56,16.8726) (57,16.8154) (58,16.8701) (59,16.8189) (60,16.8677) (64,16.8631) (68,16.8589) (72,16.8549) (76,16.8512) (80,16.8477) (84,16.8444) (88,16.8413) (92,16.8384) (96,16.8356) (100,16.8329) (104,16.8304) (108,16.8280) (112,16.8258) (116,16.8236) (120,16.8215) (124,16.8195) (128,16.8176) (132,16.8157) (136,16.8139) (140,16.8122) (144,16.8106) (148,16.8090) (152,16.8081) (156,16.8104) (160,16.8125) (164,16.8145) (168,16.8164) (172,16.8180) (176,16.8196) (180,16.8210) (184,16.8223) (188,16.8236) (192,16.8247) (196,16.8257) (200,16.8267) (204,16.8276) (208,16.8284) (212,16.8291) (216,16.8298) (220,16.8305) (224,16.8310) (228,16.8316) (232,16.8320) (236,16.8325) (240,16.8329) (244,16.8333) (248,16.8336) (252,16.8339) (256,16.8342) (260,16.8344) (264,16.8346) (268,16.8348) (272,16.8349) (276,16.8351) (280,16.8352) (284,16.8353) (288,16.8354) (292,16.8354) (296,16.8355) (300,16.8355)};
+\addplot[rouge,dashed,line width=1pt,domain=2:300] {16.8269};
+\legend{CRR price,Black-Scholes}
+\nextgroupplot[title={Initial delta (BS = 0.672)},ymin=0.645,ymax=0.69,legend style={at={(0.97,0.03)},anchor=south east}]
+\addplot[vert,line width=0.7pt] coordinates {(2,0.65481) (3,0.66976) (4,0.66332) (5,0.67103) (6,0.66635) (7,0.67146) (8,0.66789) (9,0.67166) (10,0.66881) (11,0.67178) (12,0.66942) (13,0.67186) (14,0.66986) (15,0.67192) (16,0.67019) (17,0.67196) (18,0.67044) (19,0.67199) (20,0.67064) (21,0.67202) (22,0.67081) (23,0.67204) (24,0.67094) (25,0.67206) (26,0.67106) (27,0.67207) (28,0.67116) (29,0.67208) (30,0.67124) (31,0.67210) (32,0.67131) (33,0.67211) (34,0.67138) (35,0.67211) (36,0.67144) (37,0.67212) (38,0.67149) (39,0.67209) (40,0.67153) (41,0.67204) (42,0.67157) (43,0.67201) (44,0.67161) (45,0.67197) (46,0.67165) (47,0.67195) (48,0.67168) (49,0.67193) (50,0.67170) (51,0.67191) (52,0.67173) (53,0.67190) (54,0.67175) (55,0.67189) (56,0.67178) (57,0.67188) (58,0.67180) (59,0.67187) (60,0.67182) (64,0.67185) (68,0.67188) (72,0.67191) (76,0.67193) (80,0.67195) (84,0.67197) (88,0.67199) (92,0.67200) (96,0.67202) (100,0.67203) (104,0.67204) (108,0.67206) (112,0.67207) (116,0.67207) (120,0.67208) (124,0.67209) (128,0.67210) (132,0.67211) (136,0.67211) (140,0.67212) (144,0.67212) (148,0.67213) (152,0.67213) (156,0.67212) (160,0.67211) (164,0.67210) (168,0.67210) (172,0.67209) (176,0.67208) (180,0.67208) (184,0.67207) (188,0.67207) (192,0.67207) (196,0.67206) (200,0.67206) (204,0.67206) (208,0.67206) (212,0.67205) (216,0.67205) (220,0.67205) (224,0.67205) (228,0.67205) (232,0.67205) (236,0.67205) (240,0.67205) (244,0.67205) (248,0.67205) (252,0.67205) (256,0.67205) (260,0.67205) (264,0.67205) (268,0.67205) (272,0.67205) (276,0.67205) (280,0.67205) (284,0.67205) (288,0.67205) (292,0.67206) (296,0.67206) (300,0.67206)};
+\addplot[rouge,dashed,line width=1pt,domain=2:300] {0.67214};
+\legend{CRR delta,Black-Scholes}
+\end{groupplot}
+\end{tikzpicture}
+\end{center}
+The wiggles come from the final scenarios landing sometimes just above, sometimes just below \euro95.
+The gap shrinks roughly like 1/N: at N = 1,000, only \euro0.003 is left.
+
+%======================================================================
+\section{The problem: the real world does not play by the rules}
+
+\begin{attention}
+The perfect hedge rests on three assumptions that are false in practice.
+\end{attention}
+
+\begin{center}
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{>{\raggedright}p{5.2cm}>{\raggedright\arraybackslash}p{8.8cm}}
+\toprule
+\textbf{What CRR assumes} & \textbf{What really happens} \\
+\midrule
+Volatility never changes & There are calm periods and panics; when the stock falls, volatility spikes \\
+Buying and selling is free & Every trade costs fees (we used 0.5\,\%) \\
+You rebalance continuously & You rebalance, say, once a week \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+So we simulated thousands of \textbf{realistic futures} (Heston model: volatility moves on its own and rises when the
+stock falls), with trading costs. In each future, we apply the CRR hedge and look at what is left at the end. It is no
+longer zero: sometimes you gain a little, sometimes you lose a lot.
+
+\begin{minipage}{0.5\textwidth}
+We measure how bad it is with the \textbf{95\,\% CVaR}: the \textbf{average loss in the worst 5\,\% of scenarios}. It is
+not the ``usual'' loss, it is what you lose when things really go wrong, typically in a crash.
+
+For the plain CRR hedge: \textbf{\euro8.81}. \textbf{This is the number we want to bring down}.
+\end{minipage}\hfill
+\begin{minipage}{0.46\textwidth}
+\begin{tikzpicture}
+\begin{axis}[width=\linewidth,height=4.4cm,xlabel={seller's final result (\euro)},ytick=\empty,axis y line=none,axis x line*=bottom,
+  xmin=-14,xmax=7,ymin=0,ymax=0.2,tick label style={font=\scriptsize},label style={font=\scriptsize}]
+\addplot[name path=f,draw=bleu,line width=1pt,domain=-14:7,samples=200] {0.17*exp(-((x+1.2)^2)/(2*2.6^2))*(1+0.35*exp(-((x+7)^2)/8))};
+\path[name path=axe] (axis cs:-14,0)--(axis cs:7,0);
+\addplot[rouge!40] fill between[of=f and axe,soft clip={domain=-14:-6.1}];
+\draw[rouge,dashed,line width=0.8pt] (axis cs:-8.8,0)--(axis cs:-8.8,0.12);
+\node[font=\scriptsize,rouge,align=center] at (axis cs:-10.5,0.15) {worst 5\,\% of cases\\average $\approx -$\euro8.81};
+\draw[gris] (axis cs:0,0)--(axis cs:0,0.19); \node[font=\scriptsize,gris,anchor=west] at (axis cs:0.2,0.185) {\euro0};
+\end{axis}
+\end{tikzpicture}
+\end{minipage}
+
+%======================================================================
+\section{Improving the hedge: turning two dials}
+
+We keep the CRR logic but give it two settings:
+\begin{itemize}
+  \item \textbf{Dial 1, caution ($\sigma_h$):} compute the delta as if the stock were more volatile than it is. You hedge
+        a bit harder, which protects you in crashes.
+  \item \textbf{Dial 2, patience ($h$):} do not rebalance for small gaps. As long as the number of shares stays
+        ``about right'', that is, inside a \textbf{band} around the delta, you do nothing and save on fees.
+\end{itemize}
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[width=0.62\textwidth,height=4.6cm,xlabel={stock price (\euro)},ylabel={shares held},xmin=60,xmax=150,ymin=0,ymax=1.05,
+  grid=major,grid style={gray!20},tick label style={font=\scriptsize},label style={font=\scriptsize},legend style={font=\scriptsize,at={(0.98,0.03)},anchor=south east,draw=none,fill=white}]
+\addplot[name path=hi,draw=none,domain=60:150,samples=100] {min(1,1/(1+exp(-(x-93)/13))+0.07)};
+\addplot[name path=lo,draw=none,domain=60:150,samples=100] {max(0,1/(1+exp(-(x-93)/13))-0.07)};
+\addplot[orange!35] fill between[of=hi and lo];
+\addplot[black,line width=1.1pt,domain=60:150,samples=100] {1/(1+exp(-(x-93)/13))};
+\legend{,,band: leave it alone,delta (ideal target)}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+We need the best setting of the two dials. Each try is expensive, because it means replaying thousands of futures.
+Three ways to search:
+
+\begin{center}
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}{>{\raggedright}p{2.6cm}>{\raggedright}p{6.6cm}>{\centering}p{1.6cm}>{\centering\arraybackslash}p{2.6cm}}
+\toprule
+\textbf{Method} & \textbf{How it searches} & \textbf{Tries} & \textbf{Reliability} \\
+\midrule
+Grid & tests every combination one by one & 336 & safe but slow \\
+PSO \small(last year) & 10 ``explorers'' wander around and are pulled towards the best spot found by the group & 60 & optimum reached 15 times out of 20, in 32 tries \\
+\textbf{Bayesian} \small(our choice) & after each try, draws a \textbf{map of what it knows and what it does not}, then tests where it is most likely to improve & 60 & \textbf{optimum reached 20 times out of 20, in 12 tries on average} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{lecon}
+Result: the loss in the worst cases drops from \textbf{\euro8.81 to about \euro7.16 ($-19\,\%$)}. The best setting is a
+$\sigma_h$ around 43\,\% instead of 31.6\,\% (hedging harder) with a very narrow band. Bayesian optimisation finds it as
+well as the grid, in about a dozen tries instead of 336, and without depending on luck like PSO (tested over 20 runs).
+\end{lecon}
+
+%======================================================================
+\section{Deep hedging: learning a rule instead of setting two dials}
+
+The two dials have a flaw: they stay the same all year, whether the market is calm or in panic. \textbf{Deep hedging}
+(Buehler et al., J.P.~Morgan, 2019) replaces the dials with a \textbf{small artificial brain}.
+
+\begin{center}
+\begin{tikzpicture}[
+  inp/.style={draw=bleu,fill=bleu!8,rounded corners=2pt,font=\small,text width=3.6cm,align=left,minimum height=0.7cm},
+  arr/.style={-{Stealth[length=2.5mm]},line width=0.8pt,gris}]
+\node[inp] (i1) at (0,1.65) {time left};
+\node[inp] (i2) at (0,0.55) {stock price vs \euro95};
+\node[inp] (i3) at (0,-0.55) {CRR delta};
+\node[inp] (i4) at (0,-1.65) {recent market volatility};
+\begin{scope}[on background layer]\node[draw=violet,fill=violet!10,rounded corners=6pt,minimum width=3.2cm,minimum height=4.3cm] (net) at (5,0.25) {};\end{scope}
+\node[font=\small\bfseries,anchor=north] at (net.north) {neural network};
+\foreach \y in {1,...,4} \node[circle,draw=violet,fill=white,inner sep=1.6pt] (a\y) at (4.1,\y*0.55-1.6) {};
+\foreach \y in {1,...,5} \node[circle,draw=violet,fill=white,inner sep=1.6pt] (b\y) at (5,\y*0.55-1.9) {};
+\foreach \y in {1,...,3} \node[circle,draw=violet,fill=white,inner sep=1.6pt] (c\y) at (5.9,\y*0.55-1.35) {};
+\begin{scope}[on background layer]
+\foreach \i in {1,...,4} \foreach \j in {1,...,5} \draw[violet!45,line width=0.3pt] (a\i)--(b\j);
+\foreach \i in {1,...,5} \foreach \j in {1,...,3} \draw[violet!45,line width=0.3pt] (b\i)--(c\j);
+\end{scope}
+\node[draw=vert,fill=vert!10,rounded corners=2pt,font=\small,text width=3.7cm,align=left] (out) at (10,0)
+  {\textbf{this week's decision}\\where to put the band\\around the delta\\$\Rightarrow$ how many shares to hold};
+\foreach \i in {i1,i2,i3,i4} \draw[arr] (\i.east)--(net.west);
+\draw[arr] (net)--(out);
+\node[font=\footnotesize\itshape,gris,below=0.25cm of net] {trained on 20,000 simulated futures};
+\end{tikzpicture}
+\end{center}
+
+We train it with a single instruction: \emph{``Make your worst losses as small as possible, fees included.''}
+It learns on its own to hedge a bit harder when things are dangerous, and to trade less when rebalancing would cost
+fees for nothing (for instance just before maturity, around \euro95). It even rediscovers the ``hedge harder'' effect
+found by the grid, but only when it is useful.
+
+%======================================================================
+\section{GJR-GARCH: knowing how nervous the stock is}
+
+\begin{minipage}{0.55\textwidth}
+GARCH does not replace PSO: it is not an optimiser, it is a \textbf{volatility model}. It looks at the price history and
+tells whether we are currently in a nervous or a calm period. \textbf{GJR} adds a fact of equity markets:
+\textbf{after a fall, prices get more nervous than after a rise} of the same size (chart opposite). A statistical test
+in the notebook confirms that this asymmetry should be kept.
+
+\textbf{Two uses:}
+\begin{enumerate}
+  \item \textbf{Choosing the starting volatility} for CRR: it forecasts volatility over the coming year instead of
+        assuming the past repeats itself.
+  \item \textbf{Running a crash test}: we drop the strategies into a market they have never seen, to check that they
+        have not just memorised the first one.
+\end{enumerate}
+\end{minipage}\hfill
+\begin{minipage}{0.41\textwidth}
+\begin{tikzpicture}
+\begin{axis}[width=\linewidth,height=5cm,xlabel={yesterday's move (\%)},ylabel={tomorrow's volatility},ytick=\empty,
+  xmin=-5,xmax=5,ymin=0,ymax=4.6,grid=major,grid style={gray!20},tick label style={font=\scriptsize},label style={font=\scriptsize},
+  legend style={font=\scriptsize,at={(0.97,0.97)},anchor=north east,draw=none,fill=white}]
+\addplot[bleu,line width=1.1pt,domain=-5:5,samples=100] {0.85+0.098*x^2};
+\addplot[violet,line width=1.3pt,domain=-5:5,samples=100] {0.85+(0.002+0.138*(x<0))*x^2};
+\legend{GARCH (symmetric),GJR-GARCH}
+\node[font=\scriptsize,violet,align=left,anchor=west] at (axis cs:-1.9,2.1) {fall $\Rightarrow$\\high volatility};
+\end{axis}
+\end{tikzpicture}
+\end{minipage}
+
+%======================================================================
+\section{Results}
+
+All strategies are tuned on some futures, then judged on \textbf{50,000 futures they have never seen}.
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[ybar=3pt,bar width=0.55cm,width=0.95\textwidth,height=6cm,ymin=0,ymax=11.5,
+  ylabel={average loss in worst 5\,\% (\euro)},symbolic x coords={Plain CRR,PSO,Bayesian,Deep hedging},xtick=data,
+  tick label style={font=\small},label style={font=\small},nodes near coords,nodes near coords style={font=\scriptsize},
+  every node near coord/.append style={/pgf/number format/.cd,fixed,precision=2},
+  legend style={at={(0.5,1.03)},anchor=south,font=\small,draw=none,legend columns=2,column sep=12pt},enlarge x limits=0.15,grid=major,grid style={gray!15}]
+\addplot[fill=bleu,draw=bleu] coordinates {(Plain CRR,8.81) (PSO,7.15) (Bayesian,7.16) (Deep hedging,6.85)};
+\addplot[fill=violet!70,draw=violet] coordinates {(Plain CRR,9.44) (PSO,8.42) (Bayesian,8.42) (Deep hedging,8.05)};
+\legend{training market (Heston),crash test (GJR-GARCH)}
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+\begin{center}
+\renewcommand{\arraystretch}{1.25}
+\begin{tabular}{lcccc}
+\toprule
+& \textbf{Plain CRR} & \textbf{PSO} & \textbf{Bayesian} & \textbf{Deep hedging} \\
+\midrule
+Worst 5\,\% (Heston market) & \euro8.81 & \euro7.15 & \euro7.16 & \textbf{\euro6.85} \\
+Gain versus CRR & --- & $-18.8\,\%$ & $-18.7\,\%$ & $\mathbf{-22.3\,\%}$ \\
+Worst 5\,\% (GJR crash test) & \euro9.44 & \euro8.42 & \euro8.42 & \textbf{\euro8.05} \\
+Gain versus CRR & --- & $-10.8\,\%$ & $-10.8\,\%$ & $\mathbf{-14.6\,\%}$ \\
+Average fees paid & \euro1.66 & \euro1.24 & \euro1.27 & \textbf{\euro1.20} \\
+\bottomrule
+\end{tabular}
+\end{center}
+{\footnotesize\color{gris} 50,000 test futures. Crash test: simulated GJR-GARCH market with parameters typical of an equity index ($\alpha = 0.02$, $\gamma = 0.15$, $\beta = 0.88$).}
+
+\begin{lecon}
+\begin{itemize}[leftmargin=12pt]
+  \item In the ideal world, CRR gives the fair price and a perfect hedge (final gap = 0).
+  \item In a realistic world, that hedge loses money in the worst cases.
+  \item Tuning two settings saves about 19\,\%; \textbf{Bayesian optimisation} does it more reliably than PSO.
+  \item \textbf{Deep hedging} goes further ($-22\,\%$) and keeps its edge in a market it has never seen.
+\end{itemize}
+\end{lecon}
+
+\textbf{Limitations we own:} everything is tested on simulated markets; if the market model is wrong, the strategy can
+be wrong too. Deep hedging cuts large losses but spreads results a little more (standard deviation \euro3.02 versus
+\euro2.75). In the perfect Black-Scholes world, the network even does worse than CRR (\euro6.13 versus \euro5.51): it
+has learned a protection that is useless when volatility is constant. Next step: test on the real history of the
+anonymised data.
+
+%======================================================================
+\section*{Short glossary}
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{>{\bfseries}p{3.3cm}p{12.2cm}}
+Call & The right (not the obligation) to buy a stock at a set price (\euro95) on a set date (in one year). \\
+Premium & The price paid today for that right (\euro16.47 in our two-step tree). \\
+Volatility & How much the stock moves. The more it moves, the more expensive the option. \\
+Delta & The number of shares to hold to be protected. \\
+Self-financing & You never add money of your own: you swap shares and cash, borrowing or repaying the bank. \\
+Black-Scholes & Continuous-time pricing formula; CRR gets closer to it as the tree gets finer. \\
+Heston & Market model in which volatility moves on its own and rises when the stock falls. \\
+95\,\% CVaR & Average loss in the worst 5\,\% of scenarios. This is what we minimise. \\
+PSO & Particle swarm optimisation, a ``swarm'' of explorers. Last year's method. \\
+Bayesian & Optimisation that builds a map of the problem to choose its tries cleverly. \\
+Deep hedging & A neural network trained to decide the hedge week by week. \\
+GJR-GARCH & A model that forecasts the stock's volatility, higher after a fall. \\
+\end{tabular}
+
+\end{document}
